@@ -16,7 +16,15 @@ static Mutex resource_lock;
 
 static AtomicFileIO atomic_io(HISTORY_FILE_PATH, HISTORY_FILE_TMP_PATH);
 
+static bool history_loaded = false;
+static Mutex load_lock;
+
 void load_watch_history() {
+	load_lock.lock();
+	if (history_loaded) {
+		load_lock.unlock();
+		return;
+	}
 	auto tmp = atomic_io.load([](const std::string &data) {
 		Document json_root;
 		std::string error;
@@ -28,6 +36,8 @@ void load_watch_history() {
 	Result_with_string result = tmp.first;
 	std::string data = tmp.second;
 	if (result.code != 0) {
+		history_loaded = true;
+		load_lock.unlock();
 		logger.error("history/load", result.string + result.error_description + " " + std::to_string(result.code));
 		return;
 	}
@@ -56,17 +66,36 @@ void load_watch_history() {
 
 			loaded_watch_history.push_back(cur_video);
 		}
-		std::sort(loaded_watch_history.begin(), loaded_watch_history.end(),
-		          [](const HistoryVideo &i, const HistoryVideo &j) { return i.last_watch_time > j.last_watch_time; });
 	} else {
+		history_loaded = true;
+		load_lock.unlock();
 		logger.error("history/load", "json err : " + data.substr(0, 40));
 		return;
 	}
 
 	resource_lock.lock();
-	watch_history = loaded_watch_history;
+	// Merge with any tracks played before background load finished
+	for (const auto &recent : watch_history) {
+		bool found = false;
+		for (auto &loaded : loaded_watch_history) {
+			if (loaded.id == recent.id) {
+				loaded.my_view_count += recent.my_view_count;
+				loaded.last_watch_time = std::max(loaded.last_watch_time, recent.last_watch_time);
+				found = true;
+				break;
+			}
+		}
+		if (!found) {
+			loaded_watch_history.push_back(recent);
+		}
+	}
+	std::sort(loaded_watch_history.begin(), loaded_watch_history.end(),
+	          [](const HistoryVideo &i, const HistoryVideo &j) { return i.last_watch_time > j.last_watch_time; });
+	watch_history = std::move(loaded_watch_history);
 	resource_lock.unlock();
-	logger.info("history/load", "loaded history(" + std::to_string(loaded_watch_history.size()) + " items)");
+	history_loaded = true;
+	load_lock.unlock();
+	logger.info("history/load", "loaded history(" + std::to_string(watch_history.size()) + " items)");
 }
 void save_watch_history() {
 	resource_lock.lock();

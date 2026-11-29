@@ -2,6 +2,7 @@
 #include "data_io/settings.hpp"
 #include "data_io/history.hpp"
 #include "data_io/string_resource.hpp"
+#include "network_decoder/network_io.hpp"
 #include "system/change_setting.hpp"
 #include "headers.hpp"
 
@@ -12,6 +13,14 @@ void misc_tasks_request(int type) { request[type] = true; }
 
 void misc_tasks_thread_func(void *arg) {
 	(void)arg;
+
+	// Deferred startup work that can take seconds synchronously on real 3DS hardware
+	if (should_be_running) {
+		lock_network_state();
+	}
+	if (should_be_running) {
+		load_watch_history();
+	}
 
 	while (should_be_running) {
 		if (request[TASK_SAVE_SETTINGS]) {

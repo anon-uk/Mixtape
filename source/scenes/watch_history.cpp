@@ -45,9 +45,7 @@ void History_init(void) {
 	on_long_tap_dialog = new OverlayView(0, 0, 320, 240);
 	on_long_tap_dialog->set_is_visible(false);
 
-	load_watch_history();
-
-	History_resume("");
+	// Watch history JSON + views are loaded asynchronously in misc_tasks / lazily on History_resume()
 	already_init = true;
 }
 void History_exit(void) {
@@ -61,6 +59,7 @@ void History_suspend(void) { thread_suspend = true; }
 void History_resume(std::string arg) {
 	(void)arg;
 
+	load_watch_history();
 	if (main_view) {
 		main_view->on_resume();
 	}

@@ -1,5 +1,15 @@
 # Changelog
 
+## v1.0.6
+
+- **Dramatically faster app startup**:
+  - Made `Downloads::init()` read only `index.json` synchronously (~5 ms, zero per-track SD card `stat()` calls or JPEG comparisons on the main thread); moved file verification and one-time v1.0.1 cover-art self-healing to the background worker thread and persisted `"art_repaired": true`
+  - Removed the 1.2-second synchronous Wi-Fi sleep loop in `Menu_init()` (Home now auto-loads the feed as soon as Wi-Fi connects)
+  - Moved blocking `lock_network_state()` (`ndm` exclusive state) and `load_watch_history()` into `misc_tasks_thread`, and moved initial `Menu_get_system_info()` onto Core 1
+  - Removed unused `httpcInit(0x200000)` (saving init latency and 2 MB RAM) and 4 unused legacy status-bar `.t3x` texture loads
+  - Lowered background `Extfont` loader priority with gentle yields so all 50 font sheets & extra system fonts load without stalling startup
+  - Made `Home` Downloads tab and `History` view building lazy on startup, and added an instant Material 3 Mixtape splash frame right after GPU init
+
 ## v1.0.5
 
 - **Eliminated system slowdown while downloading playlists**:

@@ -32,6 +32,7 @@ bool exiting = false;
 Mutex resource_lock;
 
 MusicHomeResult home_info; // YouTube Music home shelves
+bool home_feed_requested = false;
 // clicked home item, processed in Home_draw()
 int clicked_shelf = -1;
 int clicked_item = -1;
@@ -125,9 +126,14 @@ void Home_init(void) {
 	                    ->set_views({home_list_view, home_bottom_view})
 	                    ->set_pull_to_refresh(!var_disable_pull_to_refresh, request_reload);
 
+	// Auto-select Downloads tab on launch if Wi-Fi is off and offline tracks exist
+	int initial_tab = (var_wifi_state != 2 && Downloads::get_track_count() > 0) ? HOME_TAB_DOWNLOADS : HOME_TAB_FEED;
+
 	downloads_tab_view = new ScrollView(0, 0, 320, 0);
 	dl_view_version = -1;
-	update_downloads_views_wo_lock();
+	if (initial_tab == HOME_TAB_DOWNLOADS) {
+		update_downloads_views_wo_lock();
+	}
 
 	library_list_view = (new VerticalListView(0, 0, 320))
 	                        ->set_margin(SMALL_MARGIN)
@@ -140,8 +146,6 @@ void Home_init(void) {
 	library_signed_in = OAuth::is_authenticated();
 	update_library_views(false);
 
-	// Auto-select Downloads tab on launch if Wi-Fi is off and offline tracks exist!
-	int initial_tab = (var_wifi_state != 2 && Downloads::get_track_count() > 0) ? HOME_TAB_DOWNLOADS : HOME_TAB_FEED;
 	main_tab_view = (new TabView(0, 0, 320, CONTENT_Y_HIGH - TOP_HEIGHT))
 	                    ->set_tab_font_size(0.45)
 	                    ->set_views({home_tab_view, downloads_tab_view, library_tab_view}, initial_tab)
@@ -162,7 +166,9 @@ void Home_init(void) {
 	action_dialog = new OverlayDialogView(0, 0, 320, 240);
 	action_dialog->set_is_visible(false);
 
+	home_feed_requested = false;
 	if (var_wifi_state == 2) {
+		home_feed_requested = true;
 		queue_async_task(load_home_page, NULL);
 	} else {
 		home_info.error = LOCALIZED(OFFLINE_MODE_HINT);
@@ -627,6 +633,11 @@ void Home_draw(void) {
 
 	bool video_playing_bar_show = video_is_playing();
 	CONTENT_Y_HIGH = video_playing_bar_show ? 240 - VIDEO_PLAYING_BAR_HEIGHT : 240;
+
+	if (!home_feed_requested && var_wifi_state == 2) {
+		home_feed_requested = true;
+		queue_async_task(load_home_page, NULL);
+	}
 
 	resource_lock.lock();
 	if (main_tab_view && main_tab_view->selected_tab == HOME_TAB_DOWNLOADS) {

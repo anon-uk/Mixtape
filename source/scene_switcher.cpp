@@ -66,13 +66,11 @@ void Menu_init(void) {
 		}
 	}
 	LOG_IF_ERROR(sslcInit(0));
-	LOG_IF_ERROR(httpcInit(0x200000));
 	LOG_IF_ERROR(romfsInit());
 	LOG_IF_ERROR(cfguInit());
 	LOG_IF_ERROR(amInit());
 	LOG_IF_ERROR((sound_init_result = ndspInit())); // 0xd880A7FA if ndsp firmware is lacking
 	LOG_IF_ERROR(APT_SetAppCpuTimeLimit(30));
-	lock_network_state();
 
 	aptSetSleepAllowed(false);
 	set_apt_callback();
@@ -99,14 +97,23 @@ void Menu_init(void) {
 	}
 
 	LOG_IF_ERROR(Draw_init(var_model != CFG_MODEL_2DS).code);
-	Draw_frame_ready();
-	Draw_screen_ready(0, DEF_DRAW_BLACK); // Black prevents flashing.
-	Draw_screen_ready(1, DEF_DRAW_BLACK); // Same here
-	Draw_screen_ready(2, DEF_DRAW_BLACK); // Same here
-	Draw_apply_draw();
+	Extfont_init();
+	// Initialize theme and immediately present a clean Mixtape splash frame so the app visibly opens right away
+	Theme::init(var_night_mode, var_dynamic_theme);
+	{
+		const auto &t = Theme::current();
+		Draw_frame_ready();
+		Draw_screen_ready(0, t.surface);
+		Draw_gradient_rect(0, 0, 400, 240, t.hero_top, t.hero_bottom);
+		C2D_DrawCircleSolid(125, 110, 0, 56, t.hero_blob);
+		C2D_DrawCircleSolid(280, 130, 0, 44, Theme::with_alpha(t.tertiary_container, 0x45));
+		Draw_xy_centered("Mixtape", 0, 400, 92, 148, 1.05f, 1.05f, t.on_surface);
+		Draw_screen_ready(1, t.surface);
+		Draw_screen_ready(2, t.surface);
+		Draw_apply_draw();
+	}
 
 	Util_expl_init();
-	Extfont_init();
 	for (int i = 0; i < FONT_BLOCK_NUM; i++) {
 		Extfont_request_extfont_status(i, true);
 	}
@@ -118,17 +125,8 @@ void Menu_init(void) {
 	menu_worker_thread =
 	    threadCreate(Menu_worker_thread, (void *)(""), DEF_STACKSIZE, DEF_THREAD_PRIORITY_REALTIME, 1, false);
 
-	// Initialize Material 3 Expressive theme & offline downloads library
-	Theme::init(var_night_mode, var_dynamic_theme);
-
-	// Offline-friendly Wi-Fi check: wait briefly only if Wi-Fi is actively connecting, never block 20s offline
+	// Instant Wi-Fi read (never sleep on startup; Home_draw auto-loads feed if Wi-Fi connects moments later)
 	var_wifi_state = *(u8 *)0x1FF81067;
-	if (var_wifi_state != 2) {
-		for (int tries = 0; tries < 3 && var_wifi_state != 2; tries++) {
-			usleep(400000);
-			var_wifi_state = *(u8 *)0x1FF81067;
-		}
-	}
 
 	Sem_init();
 	Sem_suspend();
@@ -150,9 +148,7 @@ void Menu_init(void) {
 	thumbnail_downloader_thread = threadCreate(thumbnail_downloader_thread_func, (void *)(""), DEF_STACKSIZE,
 	                                           DEF_THREAD_PRIORITY_NORMAL, 0, false);
 	async_task_thread = threadCreate(async_task_thread_func, NULL, DEF_STACKSIZE, DEF_THREAD_PRIORITY_NORMAL, 0, false);
-	misc_tasks_thread = threadCreate(misc_tasks_thread_func, NULL, DEF_STACKSIZE, DEF_THREAD_PRIORITY_NORMAL, 0, false);
-
-	Menu_get_system_info();
+	misc_tasks_thread = threadCreate(misc_tasks_thread_func, NULL, DEF_STACKSIZE, DEF_THREAD_PRIORITY_LOW + 2, 0, false);
 
 	logger.info(DEF_MENU_INIT_STR, "Initialized.");
 }
@@ -181,7 +177,6 @@ void Menu_exit(void) {
 	async_task_thread_exit_request();
 	misc_tasks_thread_exit_request();
 	NetworkSessionList::exit_request();
-	unlock_network_state();
 
 	remove_apt_callback();
 
@@ -194,6 +189,7 @@ void Menu_exit(void) {
 	threadFree(async_task_thread);
 	threadFree(misc_tasks_thread);
 
+	unlock_network_state();
 	NetworkSessionList::at_exit();
 
 	fsExit();
@@ -201,7 +197,6 @@ void Menu_exit(void) {
 	aptExit();
 	mcuHwcExit();
 	ptmuExit();
-	httpcExit();
 	romfsExit();
 	cfguExit();
 	amExit();
@@ -451,6 +446,9 @@ void Menu_worker_thread(void *arg) {
 	logger.info(DEF_MENU_WORKER_THREAD_STR, "Thread started.");
 	int count = 0;
 	Result_with_string result;
+
+	Menu_get_system_info();
+	var_need_refresh = true;
 
 	while (menu_thread_run) {
 		usleep(49000);

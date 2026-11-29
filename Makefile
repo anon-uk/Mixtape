@@ -51,8 +51,8 @@ LIBRARY := library
 GFXBUILD	:=	$(ROMFS)/gfx
 TIME := $(shell date +"%Y-%m-%d %H:%M:%S %Z")
 #---------------------------------------------------------------------------------
-# CIA title version : major * 1024 + minor * 16 + patch (v1.0.5 = 1029). Keep in sync with DEF_CURRENT_APP_VER.
-APP_VER					:= 1029
+# CIA title version : major * 1024 + minor * 16 + patch (v1.0.6 = 1030). Keep in sync with DEF_CURRENT_APP_VER.
+APP_VER					:= 1030
 APP_TITLE				:= Mixtape
 APP_DESCRIPTION				:= Material 3 Expressive YouTube Music Client
 APP_AUTHOR				:= anon-uk

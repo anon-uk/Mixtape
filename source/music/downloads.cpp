@@ -38,6 +38,7 @@ std::deque<MusicTrack> art_repair_queue;
 std::set<std::string> art_repair_ids;
 ActiveDownloadStatus active_status;
 int state_version = 0;
+bool index_art_repaired = false;
 
 // Smoothed playlist/batch ETA estimation state (protected by `lock`)
 double ema_bytes_per_sec = 0.0;
@@ -235,6 +236,8 @@ static std::string serialize_index_wo_lock() {
 	w.StartObject();
 	w.Key("version");
 	w.Int(1);
+	w.Key("art_repaired");
+	w.Bool(index_art_repaired);
 
 	w.Key("tracks");
 	w.StartArray();
@@ -300,11 +303,14 @@ static void write_index_to_disk(const std::string &json_str) {
 	io_lock.unlock();
 }
 
-static std::string load_index_wo_lock() {
+// Fast startup load: reads ONLY index.json (1 SD read, 0 per-track stat() calls) so the app opens immediately.
+// File existence checks and one-time v1.0.1 cover-art repair run asynchronously on the background worker thread.
+static void load_index_fast_wo_lock() {
 	saved_tracks.clear();
 	saved_collections.clear();
 	track_index_by_id.clear();
 	art_available_ids.clear();
+	index_art_repaired = false;
 
 	AtomicFileIO io(index_path(), index_tmp_path());
 	auto loaded = io.load([](const std::string &buf) {
@@ -316,7 +322,7 @@ static std::string load_index_wo_lock() {
 		return !doc.HasParseError() && doc.IsObject() && doc.HasMember("tracks");
 	});
 	if (loaded.first.code != 0 || loaded.second.empty()) {
-		return "";
+		return;
 	}
 
 	rapidjson::Document doc;
@@ -324,7 +330,10 @@ static std::string load_index_wo_lock() {
 	RJson root = RJson::parse(doc, loaded.second.c_str(), err);
 	if (!root.is_valid()) {
 		logger.error("downloads", "Failed parsing index.json: " + err);
-		return "";
+		return;
+	}
+	if (root.has_key("art_repaired")) {
+		index_art_repaired = root["art_repaired"].bool_value();
 	}
 
 	for (auto item : root["tracks"].array_items()) {
@@ -340,14 +349,8 @@ static std::string load_index_wo_lock() {
 		if (dt.track.video_id.empty()) {
 			continue;
 		}
-		std::string apath = audio_path_for(dt.track.video_id);
-		if (!apath.empty() && Path(apath).is_file()) {
-			u64 actual_size = 0;
-			if (Path(apath).get_size(actual_size).code == 0 && actual_size > 0) {
-				dt.file_size = actual_size;
-				saved_tracks.push_back(dt);
-			}
-		}
+		saved_tracks.push_back(dt);
+		art_available_ids.insert(dt.track.video_id);
 	}
 	rebuild_index_map_wo_lock();
 
@@ -368,8 +371,21 @@ static std::string load_index_wo_lock() {
 			saved_collections.push_back(col);
 		}
 	}
+}
 
-	// Self-heal playlists downloaded before v1.0.2 where tracks inherited the first track's cover art
+// Runs once on the background download worker thread AFTER the UI is already open:
+// verifies audio/art files exist and performs one-time v1.0.1 playlist cover-art self-healing.
+static void verify_and_repair_library_bg() {
+	lock.lock();
+	std::vector<DownloadedTrack> tracks_snap = saved_tracks;
+	std::vector<DownloadedCollection> cols_snap = saved_collections;
+	bool need_dup_scan = !index_art_repaired;
+	lock.unlock();
+
+	if (tracks_snap.empty()) {
+		return;
+	}
+
 	auto is_mismatched_ytimg = [](const std::string &url, const std::string &vid) {
 		size_t pos = url.find("/vi/");
 		if (pos == std::string::npos) {
@@ -396,69 +412,154 @@ static std::string load_index_wo_lock() {
 		}
 		return ba == bb;
 	};
-	auto queue_art_repair_wo_lock = [&](DownloadedTrack &dt, bool clear_thumb_url, bool delete_cached_art) {
-		if (clear_thumb_url) {
-			dt.track.thumbnail_url.clear();
-		}
-		if (delete_cached_art) {
-			art_available_ids.erase(dt.track.video_id);
-			std::string artp = art_path_for(dt.track.video_id);
-			if (!artp.empty()) {
-				remove(artp.c_str());
-			}
-		}
-		if (!art_repair_ids.count(dt.track.video_id)) {
-			art_repair_ids.insert(dt.track.video_id);
-			art_repair_queue.push_back(dt.track);
-		}
-	};
 
-	bool repaired_any = false;
-	for (auto &dt : saved_tracks) {
+	std::set<std::string> missing_audio_ids;
+	std::map<std::string, u64> updated_sizes;
+	std::set<std::string> missing_art_ids;
+	std::set<std::string> poisoned_art_ids;
+
+	std::map<std::string, const DownloadedTrack *> snap_by_id;
+	for (const auto &dt : tracks_snap) {
+		snap_by_id[dt.track.video_id] = &dt;
+	}
+
+	for (size_t i = 0; i < tracks_snap.size() && running; i++) {
+		const auto &dt = tracks_snap[i];
+		std::string apath = audio_path_for(dt.track.video_id);
+		u64 actual_size = 0;
+		if (apath.empty() || Path(apath).get_size(actual_size).code != 0 || actual_size == 0) {
+			missing_audio_ids.insert(dt.track.video_id);
+		} else if (actual_size != dt.file_size) {
+			updated_sizes[dt.track.video_id] = actual_size;
+		}
+
 		if (is_mismatched_ytimg(dt.track.thumbnail_url, dt.track.video_id)) {
-			queue_art_repair_wo_lock(dt, true, true);
-			repaired_any = true;
+			poisoned_art_ids.insert(dt.track.video_id);
 		} else {
 			std::string artp = art_path_for(dt.track.video_id);
-			if (!artp.empty() && Path(artp).is_file()) {
-				art_available_ids.insert(dt.track.video_id);
-			} else if (!artp.empty()) {
-				queue_art_repair_wo_lock(dt, false, false);
+			if (!artp.empty() && !Path(artp).is_file()) {
+				missing_art_ids.insert(dt.track.video_id);
 			}
 		}
-	}
-	for (const auto &col : saved_collections) {
-		if (col.kind != MusicCollection::Kind::PLAYLIST || col.track_ids.size() < 2) {
-			continue;
+		if ((i & 7) == 7) {
+			usleep(2000);
 		}
-		const std::string &first_id = col.track_ids[0];
-		auto first_it = track_index_by_id.find(first_id);
-		std::string first_thumb = (first_it != track_index_by_id.end()) ? saved_tracks[first_it->second].track.thumbnail_url : "";
-		std::string first_art = art_path_for(first_id);
-		for (size_t i = 1; i < col.track_ids.size(); i++) {
-			const std::string &tid = col.track_ids[i];
-			if (tid == first_id) {
+	}
+
+	if (need_dup_scan && running) {
+		for (const auto &col : cols_snap) {
+			if (!running) {
+				break;
+			}
+			if (col.kind != MusicCollection::Kind::PLAYLIST || col.track_ids.size() < 2) {
 				continue;
 			}
-			auto it = track_index_by_id.find(tid);
-			if (it == track_index_by_id.end()) {
-				continue;
-			}
-			DownloadedTrack &dt = saved_tracks[it->second];
-			std::string artp = art_path_for(tid);
-			bool same_thumb = !first_thumb.empty() && dt.track.thumbnail_url == first_thumb;
-			bool same_file = !first_art.empty() && !artp.empty() && files_identical(first_art, artp);
-			if (same_thumb || same_file) {
-				queue_art_repair_wo_lock(dt, true, true);
-				repaired_any = true;
+			const std::string &first_id = col.track_ids[0];
+			auto first_it = snap_by_id.find(first_id);
+			std::string first_thumb = (first_it != snap_by_id.end()) ? first_it->second->track.thumbnail_url : "";
+			std::string first_art = art_path_for(first_id);
+			for (size_t i = 1; i < col.track_ids.size() && running; i++) {
+				const std::string &tid = col.track_ids[i];
+				if (tid == first_id || missing_audio_ids.count(tid) || poisoned_art_ids.count(tid)) {
+					continue;
+				}
+				auto it = snap_by_id.find(tid);
+				if (it == snap_by_id.end()) {
+					continue;
+				}
+				std::string artp = art_path_for(tid);
+				bool same_thumb = !first_thumb.empty() && it->second->track.thumbnail_url == first_thumb;
+				bool same_file = !first_art.empty() && !artp.empty() && files_identical(first_art, artp);
+				if (same_thumb || same_file) {
+					poisoned_art_ids.insert(tid);
+				}
+				if ((i & 7) == 7) {
+					usleep(2000);
+				}
 			}
 		}
 	}
-	if (repaired_any) {
-		logger.info("downloads", "Queued cover art repair for " + std::to_string(art_repair_queue.size()) + " playlist track(s).");
-		return serialize_index_wo_lock();
+
+	if (!running) {
+		return;
 	}
-	return "";
+
+	std::vector<std::string> art_to_remove;
+	std::string index_json;
+	bool index_changed = false;
+	bool ui_changed = false;
+
+	lock.lock();
+	if (!missing_audio_ids.empty()) {
+		std::vector<DownloadedTrack> kept;
+		kept.reserve(saved_tracks.size());
+		for (auto &dt : saved_tracks) {
+			if (missing_audio_ids.count(dt.track.video_id)) {
+				art_available_ids.erase(dt.track.video_id);
+				index_changed = true;
+				ui_changed = true;
+			} else {
+				kept.push_back(std::move(dt));
+			}
+		}
+		saved_tracks = std::move(kept);
+		rebuild_index_map_wo_lock();
+	}
+	for (const auto &kv : updated_sizes) {
+		auto it = track_index_by_id.find(kv.first);
+		if (it != track_index_by_id.end()) {
+			saved_tracks[it->second].file_size = kv.second;
+			index_changed = true;
+		}
+	}
+	for (const auto &vid : missing_art_ids) {
+		art_available_ids.erase(vid);
+		auto it = track_index_by_id.find(vid);
+		if (it != track_index_by_id.end() && !art_repair_ids.count(vid)) {
+			art_repair_ids.insert(vid);
+			art_repair_queue.push_back(saved_tracks[it->second].track);
+		}
+	}
+	for (const auto &vid : poisoned_art_ids) {
+		art_available_ids.erase(vid);
+		std::string artp = art_path_for(vid);
+		if (!artp.empty()) {
+			art_to_remove.push_back(artp);
+		}
+		auto it = track_index_by_id.find(vid);
+		if (it != track_index_by_id.end()) {
+			saved_tracks[it->second].track.thumbnail_url.clear();
+			if (!art_repair_ids.count(vid)) {
+				art_repair_ids.insert(vid);
+				art_repair_queue.push_back(saved_tracks[it->second].track);
+			}
+			index_changed = true;
+			ui_changed = true;
+		}
+	}
+	if (need_dup_scan) {
+		index_art_repaired = true;
+		index_changed = true;
+	}
+	if (index_changed) {
+		index_json = serialize_index_wo_lock();
+	}
+	if (ui_changed) {
+		state_version++;
+		var_need_refresh = true;
+	}
+	lock.unlock();
+
+	for (const auto &p : art_to_remove) {
+		remove(p.c_str());
+	}
+	if (!index_json.empty()) {
+		write_index_to_disk(index_json);
+	}
+	if (!poisoned_art_ids.empty() || !missing_art_ids.empty()) {
+		logger.info("downloads", "Background verify queued art repair for " +
+		                             std::to_string(poisoned_art_ids.size() + missing_art_ids.size()) + " track(s).");
+	}
 }
 
 static bool download_one_track(NetworkSessionList &session, MusicTrack track, std::string &err_out) {
@@ -694,6 +795,13 @@ static bool download_one_track(NetworkSessionList &session, MusicTrack track, st
 
 static void worker_thread_func(void *) {
 	logger.info("downloads", "Worker thread started.");
+	// Give the first UI frames clean access to SD & CPU before running background library verification
+	for (int i = 0; i < 5 && running; i++) {
+		usleep(50000);
+	}
+	if (running) {
+		verify_and_repair_library_bg();
+	}
 	NetworkSessionList session;
 	session.init();
 
@@ -820,15 +928,10 @@ static void worker_thread_func(void *) {
 } // namespace
 
 void init() {
-	std::string repaired_json;
 	lock.lock();
-	ensure_dirs();
-	repaired_json = load_index_wo_lock();
+	load_index_fast_wo_lock();
 	state_version++;
 	lock.unlock();
-	if (!repaired_json.empty()) {
-		write_index_to_disk(repaired_json);
-	}
 
 	running = true;
 	// Keep download I/O & TLS off Core 0 (UI/GPU) and off Core 2 (audio decode) when Core 3 is available

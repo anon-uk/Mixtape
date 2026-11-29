@@ -807,26 +807,7 @@ Result_with_string Draw_init(bool wide) {
 	C2D_TargetClear(screen[2], C2D_Color32f(0, 0, 0, 0));
 	osTickCounterStart(&draw_frame_time_timer);
 
-	result = Draw_load_texture("romfs:/gfx/draw/wifi_signal.t3x", 0, wifi_icon_image, 0, 9);
-	if (result.code != 0) {
-		return result;
-	}
-
-	result = Draw_load_texture("romfs:/gfx/draw/battery_level.t3x", 1, battery_level_icon_image, 0, 21);
-	if (result.code != 0) {
-		return result;
-	}
-
-	result = Draw_load_texture("romfs:/gfx/draw/battery_charge.t3x", 2, battery_charge_icon_image, 0, 1);
-	if (result.code != 0) {
-		return result;
-	}
-
-	result = Draw_load_texture("romfs:/gfx/draw/eco.t3x", 3, eco_image, 0, 2);
-	if (result.code != 0) {
-		return result;
-	}
-
+	// Status bar icons are rendered as crisp M3 vector shapes; only square.t3x is needed here.
 	result = Draw_load_texture("romfs:/gfx/draw/square.t3x", 4, var_square_image, 0, 1);
 	if (result.code != 0) {
 		return result;

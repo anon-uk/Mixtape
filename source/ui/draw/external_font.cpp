@@ -1,4 +1,4 @@
-﻿#include "headers.hpp"
+#include "headers.hpp"
 #include <numeric>
 
 #define DEF_EXTFONT_INIT_STR (std::string) "Extfont/Init"
@@ -403,9 +403,13 @@ volatile bool loader_thread_should_be_running = false;
 using namespace ExtFont;
 
 static void loader_thread_func(void *) {
+	// Let Menu_init and the first UI frame complete before loading all 50 external font sheets & extra system fonts
+	for (int k = 0; k < 4 && loader_thread_should_be_running; k++) {
+		usleep(40000);
+	}
 	while (loader_thread_should_be_running) {
 		// external font
-		for (int i = 0; i < FONT_BLOCK_NUM; i++) {
+		for (int i = 0; i < FONT_BLOCK_NUM && loader_thread_should_be_running; i++) {
 			if (font_block_loaded[i] != font_block_requested_state[i]) {
 				if (font_block_requested_state[i]) { // load
 					auto result = font_table.load_font_block(i);
@@ -417,6 +421,7 @@ static void loader_thread_func(void *) {
 					} else {
 						font_block_loaded[i] = true;
 					}
+					usleep(3000);
 				} else { // unload
 					font_block_loaded[i] = false;
 					font_table.unload_font_block(i);
@@ -424,7 +429,7 @@ static void loader_thread_func(void *) {
 			}
 		}
 		// system font
-		for (int i = 0; i < SYSTEM_FONT_NUM; i++) {
+		for (int i = 0; i < SYSTEM_FONT_NUM && loader_thread_should_be_running; i++) {
 			if (system_font_loaded[i] != system_font_requested_state[i]) {
 				if (system_font_requested_state[i]) { // load
 					if (i == var_system_region) {
@@ -439,6 +444,7 @@ static void loader_thread_func(void *) {
 						} else {
 							system_font_loaded[i] = true;
 						}
+						usleep(5000);
 					}
 				} else { // unload
 					if (i != var_system_region) {
@@ -457,7 +463,8 @@ void Extfont_init(void) {
 
 	font_table.load_initial();
 	loader_thread_should_be_running = true;
-	loader_thread = threadCreate(loader_thread_func, (void *)(""), DEF_STACKSIZE, DEF_THREAD_PRIORITY_NORMAL, 0, false);
+	loader_thread =
+	    threadCreate(loader_thread_func, (void *)(""), DEF_STACKSIZE, DEF_THREAD_PRIORITY_LOW + 2, 0, false);
 
 	logger.info(DEF_EXTFONT_INIT_STR, "Initialized.");
 }
