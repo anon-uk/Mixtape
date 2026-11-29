@@ -19,6 +19,8 @@ void video_update_sponsorblock();
 
 // draws the now-playing info (album art, title, progress) on the top screen; used by every scene
 void video_draw_top_screen();
+// returns true when top-screen playback animation (wavy progress bar) needs a redraw this frame
+bool video_needs_animation_refresh();
 
 void video_set_should_suspend_decoding(bool should_suspend_decoding);
 void video_set_skip_drawing(bool skip);

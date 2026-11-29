@@ -53,7 +53,7 @@ void Draw_rounded_rect_outline(float x, float y, float w, float h, float radius,
 void Draw_pill(float x, float y, float w, float h, u32 abgr8888);
 void Draw_gradient_rect(float x, float y, float w, float h, u32 top_color, u32 bottom_color);
 void Draw_expressive_progress_bar(float x, float y, float w, float h, float progress, u32 active_color, u32 track_color,
-                                  u32 thumb_color, bool wavy, float phase, bool grabbed);
+                                  u32 thumb_color, bool wavy, float phase, bool grabbed, float wave_amp_scale = 1.0f);
 
 void Draw_debug_info(void);
 

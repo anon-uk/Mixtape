@@ -6,8 +6,8 @@
 #define DEF_CHECK_INTERNET_URL (std::string) "https://connectivitycheck.gstatic.com/generate_204"
 // Must match the release tag (e.g. tag "v1.0.0") : the updater compares the numbers in both. Also update APP_VER in
 // the Makefile and CHANGELOG.md when releasing (see Docs/BUILDING.md).
-#define DEF_CURRENT_APP_VER (std::string) "v1.0.0"
-#define DEF_CURRENT_APP_VER_INT 0
+#define DEF_CURRENT_APP_VER (std::string) "v1.0.1"
+#define DEF_CURRENT_APP_VER_INT 1
 #define DEF_BASED_ON_VER (std::string) "3DTube Music v1.0.0"
 #define GITHUB_URL std::string("https://github.com/anon-uk/Mixtape")
 // GitHub "releases/latest" API endpoint used by the in-app updater (pre-releases are ignored by this endpoint).

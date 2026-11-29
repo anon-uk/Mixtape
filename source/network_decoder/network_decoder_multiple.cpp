@@ -165,8 +165,10 @@ Result_with_string NetworkMultipleDecoder::init(std::string video_url, std::stri
 	return result;
 
 cleanup:
-	tmp_ffmpeg_data.deinit(false);
+	decoder.deinit();
 	decoder.deinit_filter();
+	fragments.clear();
+	tmp_ffmpeg_data.deinit(true);
 	for (auto stream : streams) {
 		stream->quit_request = true;
 	}

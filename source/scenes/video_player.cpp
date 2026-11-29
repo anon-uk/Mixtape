@@ -83,6 +83,8 @@ int album_art_handle = -1;
 int theme_applied_art_handle = -1;
 bool theme_has_track = false;
 float wave_phase = 0.0f;
+float wave_amp_scale = 0.0f;
+u64 last_wave_ms = 0;
 float play_fab_radius = 26.0f;
 
 // short messages (SponsorBlock skips, skipped tracks...) shown above the playing bar; set from any thread
@@ -1693,25 +1695,37 @@ static void draw_now_playing_top() {
 		draw_chip(repeat_mode_label(MusicQueue::get_repeat()), t.secondary_container, t.on_secondary_container);
 	}
 
-	// Material 3 Expressive wavy progress scrubber
+	// Material 3 Expressive wavy progress scrubber (continuously animated while playing, flat when paused)
 	constexpr float BAR_X0 = ART_X;
 	constexpr float BAR_X1 = 400 - ART_X;
 	constexpr float BAR_Y = ART_Y + ART_BOX + 14;
 	double progress =
 	    network_decoder.ready && vid_duration > 0 ? network_decoder.get_bar_pos_from_timestamp(vid_current_pos) : 0;
 	progress = std::max(0.0, std::min(1.0, progress));
+
+	u64 now_ms = osGetTime();
+	float dt = (last_wave_ms == 0 || now_ms < last_wave_ms)
+	               ? 0.016f
+	               : std::min(0.1f, (float)(now_ms - last_wave_ms) / 1000.0f);
+	last_wave_ms = now_ms;
+
 	bool is_actively_playing = vid_play_request && !vid_pausing && !eof_reached && network_decoder.ready;
-	if (is_actively_playing) {
-		wave_phase -= 0.12f;
+	float target_amp = is_actively_playing ? 1.0f : 0.0f;
+	float amp_step = dt * 6.0f; // smooth ~165ms transition between wavy and flat
+	if (wave_amp_scale < target_amp) {
+		wave_amp_scale = std::min(target_amp, wave_amp_scale + amp_step);
+	} else if (wave_amp_scale > target_amp) {
+		wave_amp_scale = std::max(target_amp, wave_amp_scale - amp_step);
+	}
+	if (wave_amp_scale > 0.01f) {
+		wave_phase -= dt * 5.2f; // constant ~0.83 wave cycles/sec
 		if (wave_phase < -6.2831853f) {
 			wave_phase += 6.2831853f;
 		}
-		if (!var_eco_mode) {
-			var_need_refresh = true;
-		}
 	}
 	Draw_expressive_progress_bar(BAR_X0, BAR_Y, BAR_X1 - BAR_X0, 4.5f, (float)progress, t.primary,
-	                             t.surface_container_highest, t.primary, is_actively_playing, wave_phase, false);
+	                             t.surface_container_highest, t.primary, wave_amp_scale > 0.01f, wave_phase, false,
+	                             wave_amp_scale);
 
 	Draw(Util_convert_seconds_to_time(vid_current_pos), BAR_X0, BAR_Y + 9, 0.42f, 0.42f, t.on_surface_variant);
 	Draw_right(Util_convert_seconds_to_time(vid_duration), BAR_X1, BAR_Y + 9, 0.42f, 0.42f, t.on_surface_variant);
@@ -1730,6 +1744,21 @@ static void draw_now_playing_top() {
 			Draw_x_centered(lines[0], nx, nx + nw, BAR_Y + 9.0f, 0.4f, 0.4f, t.on_surface_variant);
 		}
 	}
+}
+
+bool video_needs_animation_refresh() {
+	if (video_skip_drawing) {
+		return false;
+	}
+	bool is_actively_playing = vid_play_request && !vid_pausing && !eof_reached && network_decoder.ready;
+	if (is_actively_playing || wave_amp_scale > 0.01f) {
+		return true;
+	}
+	float target_fab_r = (vid_play_request && !vid_pausing && !eof_reached) ? 15.0f : 26.0f;
+	if (std::fabs(play_fab_radius - target_fab_r) > 0.25f) {
+		return true;
+	}
+	return false;
 }
 
 void video_draw_top_screen() {

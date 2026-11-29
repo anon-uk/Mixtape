@@ -15,7 +15,8 @@ Mixtape is based on [3DTube Music](https://github.com/NanoBunTV/3DTube-Music) by
   - Optional toggle in Settings > Display/UI to disable dynamic cover-art tinting and use Mixtape's default palette
 - **Music Downloading & Offline Playback**
   - Download single songs (from Now Playing or by holding any song in Home, Search, Albums, or Playlists)
-  - Download entire **albums and playlists** with one tap (**Save all**)
+  - Download entire **albums and playlists** (including multi-page playlists, Liked Music, and signed-in YouTube playlists) with one tap (**Save all**)
+  - **Sync saved playlists with YouTube**: sign in under **Settings → Advanced** to access your live YouTube Music Library (**Liked Music** + all playlists, plus **Add to playlist** / **Like**), and tap **↻ Sync** on any downloaded playlist to pull new tracks from YouTube automatically
   - Caches audio (`.m4a`), cover art (`.jpg`), and metadata locally under `/3ds/Mixtape/downloads/` so album art and dynamic themes still work **with Wi-Fi completely turned off**
   - Dedicated **Downloads** tab on Home with active download progress, cancel support, saved albums/playlists, Play All / Shuffle, and storage tracking
   - Local-first playback: any song already saved on the SD card plays instantly offline without hitting the network

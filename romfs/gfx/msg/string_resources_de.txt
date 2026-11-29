@@ -167,3 +167,7 @@
 <CLEAR_ALL_DOWNLOADS>Downloads löschen</CLEAR_ALL_DOWNLOADS>
 <CLEAR_ALL_DOWNLOADS_CONFIRM>Wirklich alle heruntergeladenen\nTitel löschen?</CLEAR_ALL_DOWNLOADS_CONFIRM>
 <ALL_DOWNLOADS_CLEARED>Alle Downloads gelöscht</ALL_DOWNLOADS_CLEARED>
+<SYNC>Synchr.</SYNC>
+<SYNCING>Synchronisiere...</SYNCING>
+<SYNCED>Synchronisiert</SYNCED>
+<UP_TO_DATE>Aktuell</UP_TO_DATE>

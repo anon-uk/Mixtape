@@ -8,6 +8,7 @@
 #include "music/music_parser.hpp"
 #include "music/queue.hpp"
 #include "music/downloads.hpp"
+#include "oauth/oauth.hpp"
 #include "ui/overlay.hpp"
 #include "ui/colors.hpp"
 #include "ui/ui.hpp"
@@ -29,13 +30,14 @@ Mutex resource_lock;
 std::string cur_browse_id;
 MusicCollection collection;
 std::map<std::string, MusicCollection> collection_cache;
+int dl_view_version = -1;
 
 int header_art_handle = -1;
 // set by view callbacks, processed in MusicBrowse_draw()
 int clicked_track = -1;
 int long_held_track = -1;
 int clicked_release = -1;
-int pressed_button = -1; // 0 : play, 1 : shuffle, 2 : all songs, 3 : download all
+int pressed_button = -1; // 0 : play, 1 : shuffle, 2 : all songs, 3 : download all, 4 : sync with YT
 
 int CONTENT_Y_HIGH = 240;
 ScrollView *main_view = NULL;
@@ -50,6 +52,8 @@ using namespace MusicBrowse;
 
 static void load_collection(void *);
 static void load_more_tracks(void *);
+static void download_full_collection(void *);
+static void sync_offline_collection(void *);
 static void build_views_wo_lock();
 
 static void show_toast(const std::string &text) {
@@ -125,6 +129,7 @@ void MusicBrowse_resume(std::string arg) {
 			remove_all_async_tasks_with_type(load_collection);
 			remove_all_async_tasks_with_type(load_more_tracks);
 			if (is_offline) {
+				dl_view_version = Downloads::get_version();
 				MusicCollection offline_col;
 				if (Downloads::build_offline_collection(arg.substr(offline_prefix.size()), offline_col)) {
 					collection = offline_col;
@@ -288,6 +293,8 @@ static void build_views_wo_lock() {
 
 	std::vector<View *> views = {header};
 	bool is_offline_view = cur_browse_id.compare(0, strlen(MUSIC_OFFLINE_PREFIX), MUSIC_OFFLINE_PREFIX) == 0;
+	std::string offline_col_id = is_offline_view ? cur_browse_id.substr(strlen(MUSIC_OFFLINE_PREFIX)) : "";
+	bool can_sync_offline = is_offline_view && !offline_col_id.empty() && offline_col_id.compare(0, 4, "col_") != 0;
 	if (collection.tracks.size()) {
 		if (!is_offline_view) {
 			views.push_back(
@@ -299,6 +306,15 @@ static void build_views_wo_lock() {
 			                     new EmptyView(0, 0, 8, BUTTON_HEIGHT),
 			                     make_button([]() { return "↓ " + LOCALIZED(DOWNLOAD_ALL); }, 96, 3,
 			                                 PillStyle::TERTIARY)}));
+		} else if (can_sync_offline) {
+			views.push_back(
+			    (new HorizontalListView(0, 0, BUTTON_HEIGHT))
+			        ->set_views({new EmptyView(0, 0, 8, BUTTON_HEIGHT),
+			                     make_button([]() { return LOCALIZED(PLAY_ALL); }, 96, 0, PillStyle::PRIMARY),
+			                     new EmptyView(0, 0, 8, BUTTON_HEIGHT),
+			                     make_button([]() { return LOCALIZED(SHUFFLE); }, 96, 1, PillStyle::SECONDARY),
+			                     new EmptyView(0, 0, 8, BUTTON_HEIGHT),
+			                     make_button([]() { return "↻ " + LOCALIZED(SYNC); }, 96, 4, PillStyle::TERTIARY)}));
 		} else {
 			views.push_back(
 			    (new HorizontalListView(0, 0, BUTTON_HEIGHT))
@@ -307,6 +323,12 @@ static void build_views_wo_lock() {
 			                     new EmptyView(0, 0, 8, BUTTON_HEIGHT),
 			                     make_button([]() { return LOCALIZED(SHUFFLE); }, 148, 1, PillStyle::SECONDARY)}));
 		}
+		views.push_back(new EmptyView(0, 0, 320, SMALL_MARGIN * 2));
+	} else if (can_sync_offline) {
+		views.push_back(
+		    (new HorizontalListView(0, 0, BUTTON_HEIGHT))
+		        ->set_views({new EmptyView(0, 0, 8, BUTTON_HEIGHT),
+		                     make_button([]() { return "↻ " + LOCALIZED(SYNC); }, 120, 4, PillStyle::TERTIARY)}));
 		views.push_back(new EmptyView(0, 0, 320, SMALL_MARGIN * 2));
 	}
 
@@ -430,6 +452,113 @@ static void load_more_tracks(void *) {
 	resource_lock.unlock();
 }
 
+// Loads all continuation pages of the currently viewed playlist/album and queues every track for offline download.
+static void download_full_collection(void *) {
+	resource_lock.lock();
+	MusicCollection result = collection;
+	std::string browse_id = cur_browse_id;
+	resource_lock.unlock();
+
+	add_cpu_limit(ADDITIONAL_CPU_LIMIT);
+	int pages = 0;
+	while (!exiting && result.has_more() && result.error.empty() && pages < 20) {
+		size_t prev_count = result.tracks.size();
+		result.load_more();
+		pages++;
+		if (result.tracks.size() <= prev_count) {
+			break;
+		}
+	}
+	remove_cpu_limit(ADDITIONAL_CPU_LIMIT);
+
+	if (exiting) {
+		return;
+	}
+	int queued = Downloads::enqueue_collection(result);
+
+	resource_lock.lock();
+	if (!exiting && browse_id == cur_browse_id) {
+		if (result.tracks.size() > collection.tracks.size() && track_list_view) {
+			for (size_t i = collection.tracks.size(); i < result.tracks.size(); i++) {
+				track_list_view->views.push_back(
+				    track_to_view(result.tracks[i], i, result.kind != MusicCollection::Kind::ALBUM));
+			}
+			collection = result;
+			if (!collection.from_account) {
+				collection_cache[collection.browse_id] = collection;
+			}
+		}
+		if (queued > 0) {
+			show_toast(std::to_string(queued) + " " + LOCALIZED(SONGS_LOWER) + " " + LOCALIZED(QUEUED));
+		} else {
+			show_toast(LOCALIZED(ALREADY_DOWNLOADED));
+		}
+	}
+	resource_lock.unlock();
+}
+
+// Re-fetches a saved offline playlist/album from YouTube Music, updates its track list, and downloads any new songs.
+static void sync_offline_collection(void *) {
+	resource_lock.lock();
+	std::string browse_id = cur_browse_id;
+	resource_lock.unlock();
+
+	const std::string offline_prefix = MUSIC_OFFLINE_PREFIX;
+	if (browse_id.compare(0, offline_prefix.size(), offline_prefix) != 0) {
+		return;
+	}
+	std::string source_id = browse_id.substr(offline_prefix.size());
+	const std::string account_prefix = MUSIC_ACCOUNT_PREFIX;
+
+	add_cpu_limit(ADDITIONAL_CPU_LIMIT);
+	MusicCollection fresh;
+	if (source_id.compare(0, account_prefix.size(), account_prefix) == 0) {
+		fresh = music_load_account_playlist(source_id.substr(account_prefix.size()));
+	} else {
+		fresh = music_load_collection(source_id);
+	}
+	int pages = 0;
+	while (!exiting && fresh.has_more() && fresh.error.empty() && pages < 20) {
+		size_t prev_count = fresh.tracks.size();
+		fresh.load_more();
+		pages++;
+		if (fresh.tracks.size() <= prev_count) {
+			break;
+		}
+	}
+	remove_cpu_limit(ADDITIONAL_CPU_LIMIT);
+
+	if (exiting) {
+		return;
+	}
+	if (!fresh.error.empty() || fresh.tracks.empty()) {
+		resource_lock.lock();
+		if (!exiting && browse_id == cur_browse_id) {
+			show_toast(fresh.error.empty() ? LOCALIZED(ACTION_FAILED) : fresh.error);
+		}
+		resource_lock.unlock();
+		return;
+	}
+
+	int queued = Downloads::enqueue_collection(fresh);
+
+	resource_lock.lock();
+	if (!exiting && browse_id == cur_browse_id) {
+		MusicCollection offline_col;
+		if (Downloads::build_offline_collection(source_id, offline_col)) {
+			collection = offline_col;
+			dl_view_version = Downloads::get_version();
+			build_views_wo_lock();
+		}
+		if (queued > 0) {
+			show_toast(LOCALIZED(SYNCED) + " • +" + std::to_string(queued) + " " + LOCALIZED(QUEUED));
+		} else {
+			show_toast(LOCALIZED(SYNCED) + " • " + LOCALIZED(UP_TO_DATE));
+		}
+	}
+	resource_lock.unlock();
+}
+
 /* ------------------------------------------------------------------------------------------------------------------ */
 
 // should be called while `resource_lock` is locked
@@ -444,7 +573,8 @@ static void process_actions_wo_lock() {
 				tr.thumbnail_url = collection.thumbnail_url;
 			}
 			bool saved = Downloads::is_downloaded(tr.video_id);
-			std::string title = truncate_str(tr.title, 220, 1, 0.5, 0.5)[0];
+			auto title_lines = truncate_str(tr.title.empty() ? tr.video_id : tr.title, 220, 1, 0.5, 0.5);
+			std::string title = title_lines.empty() ? tr.video_id : title_lines[0];
 			action_dialog->get_message_view()->set_text(title)->update_y_range(0, 30);
 			action_dialog->set_buttons<std::function<std::string()>>(
 			    {[]() { return LOCALIZED(PLAY_NEXT); },
@@ -502,11 +632,32 @@ static void process_actions_wo_lock() {
 		}
 	} else if (pressed_button == 3) {
 		pressed_button = -1;
-		int queued = Downloads::enqueue_collection(collection);
-		if (queued > 0) {
-			show_toast(std::to_string(queued) + " " + LOCALIZED(SONGS_LOWER) + " " + LOCALIZED(QUEUED));
+		if (collection.has_more()) {
+			if (!is_async_task_running(download_full_collection)) {
+				show_toast(LOCALIZED(LOADING));
+				queue_async_task(download_full_collection, NULL);
+			}
 		} else {
-			show_toast(LOCALIZED(ALREADY_DOWNLOADED));
+			int queued = Downloads::enqueue_collection(collection);
+			if (queued > 0) {
+				show_toast(std::to_string(queued) + " " + LOCALIZED(SONGS_LOWER) + " " + LOCALIZED(QUEUED));
+			} else {
+				show_toast(LOCALIZED(ALREADY_DOWNLOADED));
+			}
+		}
+	} else if (pressed_button == 4) {
+		pressed_button = -1;
+		const std::string offline_prefix = MUSIC_OFFLINE_PREFIX;
+		std::string source_id = cur_browse_id.compare(0, offline_prefix.size(), offline_prefix) == 0
+		                            ? cur_browse_id.substr(offline_prefix.size())
+		                            : "";
+		const std::string account_prefix = MUSIC_ACCOUNT_PREFIX;
+		bool needs_account = source_id.compare(0, account_prefix.size(), account_prefix) == 0;
+		if (needs_account && !OAuth::is_authenticated()) {
+			show_toast(LOCALIZED(ACTION_FAILED));
+		} else if (!is_async_task_running(sync_offline_collection)) {
+			show_toast(LOCALIZED(SYNCING));
+			queue_async_task(sync_offline_collection, NULL);
 		}
 	}
 	if (clicked_release != -1) {
@@ -524,6 +675,26 @@ void MusicBrowse_draw(void) {
 	Util_hid_query_key_state(&key);
 
 	thumbnail_set_active_scene(SceneType::MUSIC_BROWSE);
+
+	// Reactively refresh offline playlist view when tracks finish downloading or are deleted
+	const std::string offline_prefix = MUSIC_OFFLINE_PREFIX;
+	if (cur_browse_id.compare(0, offline_prefix.size(), offline_prefix) == 0) {
+		int cur_dl_ver = Downloads::get_version();
+		if (cur_dl_ver != dl_view_version) {
+			resource_lock.lock();
+			dl_view_version = cur_dl_ver;
+			MusicCollection offline_col;
+			if (Downloads::build_offline_collection(cur_browse_id.substr(offline_prefix.size()), offline_col)) {
+				collection = offline_col;
+			} else {
+				collection = MusicCollection();
+				collection.error = LOCALIZED(NO_DOWNLOADS);
+			}
+			build_views_wo_lock();
+			var_need_refresh = true;
+			resource_lock.unlock();
+		}
+	}
 
 	bool video_playing_bar_show = video_is_playing();
 	CONTENT_Y_HIGH = video_playing_bar_show ? 240 - VIDEO_PLAYING_BAR_HEIGHT : 240;

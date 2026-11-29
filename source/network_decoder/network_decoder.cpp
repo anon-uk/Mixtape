@@ -9,20 +9,24 @@ extern "C" void memcpy_asm(u8 *, u8 *, int);
 /*                  NetworkDecoderFFmpegIOData               */
 /* --------------------------------------------------------- */
 void NetworkDecoderFFmpegIOData::deinit_(int type, bool deinit_stream) {
-	delete opaque[type];
-	opaque[type] = NULL;
+	avformat_close_input(&format_context[type]);
 	if (io_context[type]) {
 		av_freep(&io_context[type]->buffer);
 	}
 	av_freep(&io_context[type]);
-	avformat_close_input(&format_context[type]);
+	delete opaque[type];
+	opaque[type] = NULL;
 	if (deinit_stream && network_stream[type]) {
 		network_stream[type]->quit_request = true;
 		network_stream[type] = NULL;
 	}
-	if (type == BOTH && local_file) {
-		fclose(local_file);
-		local_file = NULL;
+	if (type == BOTH && local_state) {
+		if (local_state->file) {
+			fclose(local_state->file);
+			local_state->file = NULL;
+		}
+		delete local_state;
+		local_state = NULL;
 	}
 }
 void NetworkDecoderFFmpegIOData::deinit(bool deinit_stream) {
@@ -32,9 +36,6 @@ void NetworkDecoderFFmpegIOData::deinit(bool deinit_stream) {
 	if (deinit_stream) {
 		is_local_file = false;
 		local_file_path.clear();
-		local_file_len = 0;
-		local_file_pos = 0;
-		local_file_eof = false;
 	}
 }
 static int read_network_stream(void *opaque, u8 *buf, int buf_size_) { // size or AVERROR_EOF
@@ -252,78 +253,83 @@ Result_with_string NetworkDecoderFFmpegIOData::init(NetworkStream *video_stream,
 	return result;
 }
 static int read_local_file(void *opaque, u8 *buf, int buf_size) {
-	NetworkDecoderFFmpegIOData *io = (NetworkDecoderFFmpegIOData *)opaque;
-	if (!io || !io->local_file) {
+	auto *st = (NetworkDecoderFFmpegIOData::LocalFileState *)opaque;
+	if (!st || !st->file) {
 		return AVERROR_EOF;
 	}
-	if (io->parent_decoder && io->parent_decoder->interrupt) {
-		io->parent_decoder->need_reinit = true;
+	if (st->parent_decoder && st->parent_decoder->interrupt) {
+		st->parent_decoder->need_reinit = true;
 		return AVERROR_EOF;
 	}
-	size_t n = fread(buf, 1, buf_size, io->local_file);
+	size_t n = fread(buf, 1, buf_size, st->file);
 	if (n == 0) {
-		io->local_file_eof = true;
+		st->eof = true;
 		return AVERROR_EOF;
 	}
-	io->local_file_pos += n;
-	if (io->local_file_pos >= io->local_file_len) {
-		io->local_file_eof = true;
+	st->pos += n;
+	if (st->pos >= st->len) {
+		st->eof = true;
 	}
 	return (int)n;
 }
 
 static int64_t seek_local_file(void *opaque, s64 offset, int whence) {
-	NetworkDecoderFFmpegIOData *io = (NetworkDecoderFFmpegIOData *)opaque;
-	if (!io || !io->local_file) {
+	auto *st = (NetworkDecoderFFmpegIOData::LocalFileState *)opaque;
+	if (!st || !st->file) {
 		return -1;
 	}
-	if (whence == AVSEEK_SIZE) {
-		return (int64_t)io->local_file_len;
+	if (whence & AVSEEK_SIZE) {
+		return (int64_t)st->len;
 	}
+	int base_whence = whence & ~AVSEEK_FORCE;
 	s64 new_pos = 0;
-	if (whence == SEEK_SET) {
+	if (base_whence == SEEK_SET) {
 		new_pos = offset;
-	} else if (whence == SEEK_CUR) {
-		new_pos = (s64)io->local_file_pos + offset;
-	} else if (whence == SEEK_END) {
-		new_pos = (s64)io->local_file_len + offset;
+	} else if (base_whence == SEEK_CUR) {
+		new_pos = (s64)st->pos + offset;
+	} else if (base_whence == SEEK_END) {
+		new_pos = (s64)st->len + offset;
 	} else {
 		return -1;
 	}
-	if (new_pos < 0 || (u64)new_pos > io->local_file_len) {
+	if (new_pos < 0 || (u64)new_pos > st->len) {
 		return -1;
 	}
-	if (fseek(io->local_file, (long)new_pos, SEEK_SET) != 0) {
+	clearerr(st->file);
+	if (fseek(st->file, (long)new_pos, SEEK_SET) != 0) {
 		return -1;
 	}
-	io->local_file_pos = (u64)new_pos;
-	io->local_file_eof = (io->local_file_pos >= io->local_file_len);
-	return (int64_t)io->local_file_pos;
+	st->pos = (u64)new_pos;
+	st->eof = (st->pos >= st->len);
+	return (int64_t)st->pos;
 }
 
 Result_with_string NetworkDecoderFFmpegIOData::init_local_(NetworkDecoder *parent_decoder) {
 	Result_with_string result;
 	int ffmpeg_result;
 
-	local_file = fopen(local_file_path.c_str(), "rb");
-	if (!local_file) {
+	FILE *fp = fopen(local_file_path.c_str(), "rb");
+	if (!fp) {
 		result.code = -1;
 		result.error_description = "Failed to open local file: " + local_file_path;
 		return result;
 	}
-	fseek(local_file, 0, SEEK_END);
-	long sz = ftell(local_file);
-	fseek(local_file, 0, SEEK_SET);
+	fseek(fp, 0, SEEK_END);
+	long sz = ftell(fp);
+	fseek(fp, 0, SEEK_SET);
 	if (sz <= 0) {
-		fclose(local_file);
-		local_file = NULL;
+		fclose(fp);
 		result.code = -1;
 		result.error_description = "Empty local audio file";
 		return result;
 	}
-	local_file_len = (u64)sz;
-	local_file_pos = 0;
-	local_file_eof = false;
+
+	local_state = new LocalFileState();
+	local_state->parent_decoder = parent_decoder;
+	local_state->file = fp;
+	local_state->len = (u64)sz;
+	local_state->pos = 0;
+	local_state->eof = false;
 
 	unsigned char *buffer = (unsigned char *)av_malloc(NETWORK_BUFFER_SIZE);
 	if (!buffer) {
@@ -332,7 +338,8 @@ Result_with_string NetworkDecoderFFmpegIOData::init_local_(NetworkDecoder *paren
 		result.string = DEF_ERR_OUT_OF_MEMORY_STR;
 		return result;
 	}
-	io_context[BOTH] = avio_alloc_context(buffer, NETWORK_BUFFER_SIZE, 0, this, read_local_file, NULL, seek_local_file);
+	io_context[BOTH] =
+	    avio_alloc_context(buffer, NETWORK_BUFFER_SIZE, 0, local_state, read_local_file, NULL, seek_local_file);
 	if (!io_context[BOTH]) {
 		av_free(buffer);
 		result.error_description = "IO context allocation failed";
@@ -378,7 +385,9 @@ Result_with_string NetworkDecoderFFmpegIOData::init_local_file(const std::string
 	Result_with_string result;
 	video_audio_separate = false;
 	is_local_file = true;
-	local_file_path = path;
+	if (&local_file_path != &path) {
+		local_file_path = path;
+	}
 	network_stream[VIDEO] = NULL;
 	network_stream[AUDIO] = NULL;
 	this->parent_decoder = parent_decoder;
@@ -399,7 +408,8 @@ Result_with_string NetworkDecoderFFmpegIOData::init(NetworkStream *both_stream, 
 Result_with_string NetworkDecoderFFmpegIOData::reinit() {
 	deinit(false);
 	if (is_local_file) {
-		return init_local_file(local_file_path, parent_decoder);
+		std::string path_copy = local_file_path;
+		return init_local_file(path_copy, parent_decoder);
 	}
 	return init(network_stream[VIDEO], network_stream[AUDIO], parent_decoder);
 }
@@ -945,7 +955,8 @@ std::vector<std::pair<double, std::vector<double>>> NetworkDecoder::get_bufferin
 	critical_op_lock.lock();
 	if (ready) {
 		if (io->is_local_file) {
-			double pos = io->local_file_len > 0 ? (double)io->local_file_pos / (double)io->local_file_len : 0.0;
+			double pos =
+			    (io->local_state && io->local_state->len > 0) ? (double)io->local_state->pos / (double)io->local_state->len : 0.0;
 			res.push_back({pos, std::vector<double>(bar_len, 100.0)});
 		} else if (is_av_separate()) {
 			if (io->network_stream[VIDEO] && !io->network_stream[VIDEO]->quit_request) {
@@ -992,18 +1003,18 @@ Result_with_string NetworkDecoder::read_packet(int type) {
 	}
 	my_assert(tmp_packet->buf);
 
-	if (--io->packets_until_next_reinit <= 0) {
+	if (!io->is_local_file && --io->packets_until_next_reinit <= 0) {
 		for (int i = 0; i < 2; i++) {
 			avformat_reinit_request[i] = true;
 		}
 		io->packets_until_next_reinit = DECODER_REINIT_INTERVAL_PACKETS;
 	}
-	if (is_av_separate() && avformat_reinit_request[type] && tmp_packet->flags & AV_PKT_FLAG_KEY) {
+	if (!io->is_local_file && is_av_separate() && avformat_reinit_request[type] && tmp_packet->flags & AV_PKT_FLAG_KEY) {
 		result = io->reinit_stream(type, tmp_packet->dts);
 		avformat_reinit_request[type] = false;
 	}
-	if (!is_av_separate() && avformat_reinit_request[VIDEO] && tmp_packet->stream_index == io->stream_index[VIDEO] &&
-	    tmp_packet->flags & AV_PKT_FLAG_KEY) {
+	if (!io->is_local_file && !is_av_separate() && avformat_reinit_request[VIDEO] &&
+	    tmp_packet->stream_index == io->stream_index[VIDEO] && tmp_packet->flags & AV_PKT_FLAG_KEY) {
 		result = io->reinit_stream(VIDEO, tmp_packet->dts);
 		avformat_reinit_request[VIDEO] = avformat_reinit_request[AUDIO] = false;
 	}
@@ -1049,7 +1060,7 @@ NetworkDecoder::PacketType NetworkDecoder::next_decode_type() {
 	// Check if the stream reached EOF
 	auto is_stream_eof = [&](int type) {
 		if (io->is_local_file) {
-			return io->local_file_eof || io->local_file_pos >= io->local_file_len;
+			return !io->local_state || io->local_state->eof || io->local_state->pos >= io->local_state->len;
 		}
 		auto stream = io->network_stream[type];
 		return stream && stream->ready && stream->read_head >= stream->len;

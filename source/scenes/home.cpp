@@ -251,7 +251,8 @@ static void update_downloads_views_wo_lock() {
 
 	// Active download card (live progress + Cancel button)
 	if (active.active || active.queued_count > 0) {
-		std::string title_line = truncate_str(active.title, 210, 1, 0.48, 0.48)[0];
+		auto title_lines = truncate_str(active.title.empty() ? LOCALIZED(QUEUED) : active.title, 210, 1, 0.48, 0.48);
+		std::string title_line = title_lines.empty() ? LOCALIZED(QUEUED) : title_lines[0];
 		float prog = active.progress;
 		int qcnt = active.queued_count;
 		CustomView *banner = (new CustomView(0, 0, 320, 48))
@@ -703,7 +704,8 @@ void Home_draw(void) {
 			main_view->reset_holding_status();
 			if (idx >= 0 && idx < (int)dl_collections.size()) {
 				std::string col_id = dl_collections[idx].id;
-				std::string title = truncate_str(dl_collections[idx].title, 220, 1, 0.5, 0.5)[0];
+				auto tlines = truncate_str(dl_collections[idx].title, 220, 1, 0.5, 0.5);
+				std::string title = tlines.empty() ? col_id : tlines[0];
 				action_dialog->get_message_view()
 				    ->set_text(title)
 				    ->update_y_range(0, 30);
@@ -730,7 +732,8 @@ void Home_draw(void) {
 				if (!art.empty()) {
 					tr.thumbnail_url = art;
 				}
-				std::string title = truncate_str(tr.title.empty() ? tr.video_id : tr.title, 220, 1, 0.5, 0.5)[0];
+				auto tlines = truncate_str(tr.title.empty() ? tr.video_id : tr.title, 220, 1, 0.5, 0.5);
+				std::string title = tlines.empty() ? tr.video_id : tlines[0];
 				action_dialog->get_message_view()->set_text(title)->update_y_range(0, 30);
 				action_dialog->set_buttons<std::function<std::string()>>(
 				    {[]() { return LOCALIZED(PLAY_NEXT); }, []() { return LOCALIZED(DELETE_DOWNLOAD); }},
@@ -772,7 +775,8 @@ void Home_draw(void) {
 			if (s < (int)home_info.shelves.size() && i < (int)home_info.shelves[s].items.size()) {
 				MusicTrack tr = home_info.shelves[s].items[i].track;
 				bool saved = Downloads::is_downloaded(tr.video_id);
-				std::string title = truncate_str(tr.title, 220, 1, 0.5, 0.5)[0];
+				auto tlines = truncate_str(tr.title.empty() ? tr.video_id : tr.title, 220, 1, 0.5, 0.5);
+				std::string title = tlines.empty() ? tr.video_id : tlines[0];
 				action_dialog->get_message_view()->set_text(title)->update_y_range(0, 30);
 				action_dialog->set_buttons<std::function<std::string()>>(
 				    {[]() { return LOCALIZED(PLAY_NEXT); },

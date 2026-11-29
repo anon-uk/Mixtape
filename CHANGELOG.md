@@ -1,5 +1,15 @@
 # Changelog
 
+## v1.0.1
+
+- **Fixed stack dump when playing downloaded music**: replaced stack-bound `AVIOContext` opaque pointer with heap-allocated `LocalFileState` so local `.m4a` decoding, seeking, reinit, and cleanup are memory-safe on 3DS
+- **Fixed wavy progress bar animation**: the Material 3 Expressive track line now animates continuously at full frame rate while playing (even with Eco mode enabled) and smoothly flattens only when paused or stopped
+- **Full playlist downloads & YouTube playlist syncing**:
+  - **Save all** on albums and playlists (including signed-in YouTube playlists and Liked Music) now automatically loads all continuation pages and queues every track
+  - Added **↻ Sync** button on saved offline playlists/albums to re-fetch updates from YouTube Music, update the saved playlist, and automatically download newly added songs
+  - Offline playlist view refreshes live as tracks finish downloading
+- Guarded long-hold dialogs and download banners against empty titles
+
 ## v1.0.0
 
 First release of **Mixtape**, a Material 3 Expressive YouTube Music client for Nintendo 3DS, based on 3DTube Music v1.0.0.

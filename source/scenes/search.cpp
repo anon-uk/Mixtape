@@ -556,7 +556,8 @@ static void process_item_actions() {
 		if (index < (int)search_result.items.size()) {
 			MusicTrack track = search_result.items[index].track;
 			bool saved = Downloads::is_downloaded(track.video_id);
-			std::string title = truncate_str(track.title, 220, 1, 0.5, 0.5)[0];
+			auto title_lines = truncate_str(track.title.empty() ? track.video_id : track.title, 220, 1, 0.5, 0.5);
+			std::string title = title_lines.empty() ? track.video_id : title_lines[0];
 			action_dialog->get_message_view()->set_text(title)->update_y_range(0, 30);
 			action_dialog->set_buttons<std::function<std::string()>>(
 			    {[]() { return LOCALIZED(PLAY_NEXT); },

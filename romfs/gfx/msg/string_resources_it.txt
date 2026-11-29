@@ -163,3 +163,7 @@
 <CLEAR_ALL_DOWNLOADS>Cancella download</CLEAR_ALL_DOWNLOADS>
 <CLEAR_ALL_DOWNLOADS_CONFIRM>Eliminare tutta la musica\nscaricata?</CLEAR_ALL_DOWNLOADS_CONFIRM>
 <ALL_DOWNLOADS_CLEARED>Download eliminati</ALL_DOWNLOADS_CLEARED>
+<SYNC>Sincr.</SYNC>
+<SYNCING>Sincronizzazione...</SYNCING>
+<SYNCED>Sincronizzato</SYNCED>
+<UP_TO_DATE>Aggiornato</UP_TO_DATE>

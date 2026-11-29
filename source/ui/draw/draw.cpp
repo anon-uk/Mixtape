@@ -628,8 +628,9 @@ void Draw_gradient_rect(float x, float y, float w, float h, u32 top_color, u32 b
 }
 
 void Draw_expressive_progress_bar(float x, float y, float w, float h, float progress, u32 active_color, u32 track_color,
-                                  u32 thumb_color, bool wavy, float phase, bool grabbed) {
+                                  u32 thumb_color, bool wavy, float phase, bool grabbed, float wave_amp_scale) {
 	progress = std::max(0.0f, std::min(1.0f, progress));
+	wave_amp_scale = std::max(0.0f, std::min(1.0f, wave_amp_scale));
 	float cy = y + h * 0.5f;
 	float thumb_x = x + w * progress;
 	float gap = grabbed ? 5.0f : 4.0f;
@@ -647,27 +648,30 @@ void Draw_expressive_progress_bar(float x, float y, float w, float h, float prog
 	float active_end = std::max(x, thumb_x - gap);
 	float active_w = active_end - x;
 	if (active_w > 1.5f) {
-		if (wavy && active_w > 8.0f) {
+		if (wavy && wave_amp_scale > 0.02f && active_w > 4.0f) {
 			// Signature Material 3 Expressive wavy/squiggly track while playing!
-			float amplitude = std::max(1.4f, h * 0.42f);
+			float amplitude = std::max(1.6f, h * 0.48f) * wave_amp_scale;
 			float wavelength = 14.0f;
-			float step = 2.5f;
+			float step = 2.0f;
+			float stroke_w = std::max(2.2f, h * 0.72f);
 			float prev_x = x;
-			float prev_y = cy + std::sin(phase) * amplitude;
+			float prev_y = cy;
 			C2D_DrawRectangle(0, 0, 0, 0, 0, 0, 0, 0, 0); // prime C2D_DrawLine
 			for (float cur_x = x + step; cur_x <= active_end + 0.01f; cur_x += step) {
 				float cx = std::min(cur_x, active_end);
-				// Taper wave amplitude smoothly near both endpoints
+				// Taper wave amplitude smoothly near both endpoints so caps stay centered on cy
 				float env = std::min(1.0f, std::min((cx - x) / 6.0f, (active_end - cx) / 6.0f));
 				float cy_wave = cy + std::sin((cx - x) * (6.2831853f / wavelength) + phase) * amplitude * env;
-				C2D_DrawLine(prev_x, prev_y, active_color, cx, cy_wave, active_color, std::max(2.0f, h * 0.72f), 0);
+				C2D_DrawLine(prev_x, prev_y, active_color, cx, cy_wave, active_color, stroke_w, 0);
 				prev_x = cx;
 				prev_y = cy_wave;
 				if (cx >= active_end) {
 					break;
 				}
 			}
-			C2D_DrawCircleSolid(x + 1.0f, cy, 0, std::max(1.2f, h * 0.36f), active_color);
+			float cap_r = stroke_w * 0.5f;
+			C2D_DrawCircleSolid(x, cy, 0, cap_r, active_color);
+			C2D_DrawCircleSolid(active_end, cy, 0, cap_r, active_color);
 		} else {
 			Draw_pill(x, cy - h * 0.5f, active_w, h, active_color);
 		}

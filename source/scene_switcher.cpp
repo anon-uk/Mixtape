@@ -266,7 +266,9 @@ bool Menu_main(void) {
 		var_need_refresh = true;
 	}
 
-	Theme::update();
+	if (Theme::update() || video_needs_animation_refresh()) {
+		var_need_refresh = true;
+	}
 	video_update_sponsorblock();
 
 	global_intent = Intent();

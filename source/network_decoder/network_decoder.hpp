@@ -96,14 +96,19 @@ class NetworkDecoderFFmpegIOData {
 
 	// type : VIDEO, AUDIO
   public:
+	struct LocalFileState {
+		NetworkDecoder *parent_decoder = NULL;
+		FILE *file = NULL;
+		u64 len = 0;
+		u64 pos = 0;
+		bool eof = false;
+	};
+
 	bool video_audio_separate = false;
 	bool audio_only = false;
 	bool is_local_file = false;
 	std::string local_file_path;
-	FILE *local_file = NULL;
-	u64 local_file_len = 0;
-	u64 local_file_pos = 0;
-	bool local_file_eof = false;
+	LocalFileState *local_state = NULL;
 	NetworkStream *network_stream[2] = {NULL, NULL};
 	std::pair<NetworkDecoder *, NetworkStream *> *opaque[2] = {NULL, NULL};
 	AVFormatContext *format_context[2] = {NULL, NULL};

@@ -163,3 +163,7 @@
 <CLEAR_ALL_DOWNLOADS>Clear downloads</CLEAR_ALL_DOWNLOADS>
 <CLEAR_ALL_DOWNLOADS_CONFIRM>Are you sure you want to\ndelete all downloaded music?</CLEAR_ALL_DOWNLOADS_CONFIRM>
 <ALL_DOWNLOADS_CLEARED>All downloads deleted</ALL_DOWNLOADS_CLEARED>
+<SYNC>Sync</SYNC>
+<SYNCING>Syncing...</SYNCING>
+<SYNCED>Synced</SYNCED>
+<UP_TO_DATE>Up to date</UP_TO_DATE>
