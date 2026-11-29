@@ -1,0 +1,41 @@
+name: Build & Release Mixtape
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag to publish (e.g. v1.0.0)'
+        required: true
+        default: 'v1.0.0'
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Build Mixtape.3dsx and Mixtape.cia
+        run: |
+          docker run --rm -v "${{ github.workspace }}:/work" -w /work devkitpro/devkitarm:latest \
+            bash -c "make clean && make release -j$(nproc)"
+          ls -lh Mixtape.3dsx Mixtape.cia
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG_NAME: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+        run: |
+          if gh release view "$TAG_NAME" >/dev/null 2>&1; then
+            gh release upload "$TAG_NAME" Mixtape.3dsx Mixtape.cia --clobber
+          else
+            gh release create "$TAG_NAME" Mixtape.3dsx Mixtape.cia \
+              --title "Mixtape $TAG_NAME" \
+              --notes-file CHANGELOG.md
+          fi
