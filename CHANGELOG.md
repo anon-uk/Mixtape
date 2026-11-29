@@ -1,5 +1,16 @@
 # Changelog
 
+## v1.0.2
+
+- **Redesigned top status bar**: replaced legacy bitmap icons (battery, charging, Eco, Wi-Fi) with crisp, right-aligned Material 3 Expressive vector indicators dynamically tinted to the current cover-art palette in both Light and Dark mode (vector battery gauge + percentage, ascending Wi-Fi signal bars / tonal `Offline` pill, and tonal `ECO` pill)
+- **Fixed playlist track cover art & auto-repair**:
+  - Downloaded playlist tracks now keep their own individual cover art instead of inheriting the first track's artwork (only albums share a single cover across tracks)
+  - Automatically detects and self-heals already-downloaded playlists from v1.0.0/v1.0.1 on startup (and on **↻ Sync**), deleting duplicate cover files and re-fetching each song's true artwork in the background without re-downloading audio
+  - Center-crops 16:9 YouTube thumbnails (`i.ytimg.com`) into clean full-bleed rounded squares so album covers fill the frame without black side bars
+- **Fixed dynamic cover-art theming**:
+  - Extracted dominant cover-art seed colors for all loaded thumbnails (not just `ALBUM_ART`), fixing dynamic theming when playing downloaded songs or tracks whose thumbnails were already cached by Home / Downloads / Search / Playlists
+  - Boosted OKLCH surface, container, and hero chroma so dynamic cover-art tinting pops clearly on Nintendo 3DS LCDs in both Light and Dark mode
+
 ## v1.0.1
 
 - **Fixed stack dump when playing downloaded music**: replaced stack-bound `AVIOContext` opaque pointer with heap-allocated `LocalFileState` so local `.m4a` decoding, seeking, reinit, and cleanup are memory-safe on 3DS

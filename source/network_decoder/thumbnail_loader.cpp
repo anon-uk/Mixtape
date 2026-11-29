@@ -407,15 +407,22 @@ void thumbnail_downloader_thread_func(void *arg) {
 					int vertical_offset = (h - new_h) / 2;
 					memmove(decoded_data, decoded_data + vertical_offset * w * 2, new_h * w * 2);
 					h = new_h;
+				} else if ((info.type == ThumbnailType::ALBUM_ART || info.type == ThumbnailType::ROUNDED_SQUARE) &&
+				           w > h + 4) {
+					// Center-crop 16:9 thumbnails (e.g. YouTube i.ytimg.com mqdefault) to a clean square
+					// so album covers fill the rounded square frame without black side pillarboxes
+					int side = h;
+					int x_off = (w - side) / 2;
+					for (int row = 0; row < side; row++) {
+						memmove(decoded_data + row * side * 2, decoded_data + (row * w + x_off) * 2, side * 2);
+					}
+					w = side;
 				}
 
-				// Extract dominant cover-art seed color for Material 3 Expressive dynamic theming
-				bool has_seed = false;
+				// Always extract dominant cover-art seed color so dynamic theming works even when a URL
+				// was first loaded as a list thumbnail before being opened in Now Playing
 				u8 seed_r = Theme::DEFAULT_SEED_R, seed_g = Theme::DEFAULT_SEED_G, seed_b = Theme::DEFAULT_SEED_B;
-				if (info.type == ThumbnailType::ALBUM_ART) {
-					Theme::extract_seed_from_rgb565(decoded_data, w, h, &seed_r, &seed_g, &seed_b);
-					has_seed = true;
-				}
+				bool has_seed = Theme::extract_seed_from_rgb565(decoded_data, w, h, &seed_r, &seed_g, &seed_b);
 
 				// Alpha masking for circular icons and Material 3 rounded artwork
 				bool converted_rgba = false;

@@ -30,6 +30,8 @@ std::vector<DownloadedCollection> saved_collections;
 
 std::deque<MusicTrack> download_queue;
 std::set<std::string> queued_ids;
+std::deque<MusicTrack> art_repair_queue;
+std::set<std::string> art_repair_ids;
 ActiveDownloadStatus active_status;
 int state_version = 0;
 
@@ -234,6 +236,93 @@ static void load_index_wo_lock() {
 		if (!col.id.empty() && !col.track_ids.empty()) {
 			saved_collections.push_back(col);
 		}
+	}
+
+	// Self-heal playlists downloaded before v1.0.2 where tracks inherited the first track's cover art
+	auto is_mismatched_ytimg = [](const std::string &url, const std::string &vid) {
+		size_t pos = url.find("/vi/");
+		if (pos == std::string::npos) {
+			return false;
+		}
+		pos += 4;
+		size_t slash = url.find('/', pos);
+		if (slash == std::string::npos || slash <= pos) {
+			return false;
+		}
+		return url.substr(pos, slash - pos) != vid;
+	};
+	auto files_identical = [](const std::string &a, const std::string &b) {
+		if (a == b) {
+			return false;
+		}
+		u64 sa = 0, sb = 0;
+		if (Path(a).get_size(sa).code != 0 || Path(b).get_size(sb).code != 0 || sa == 0 || sa != sb) {
+			return false;
+		}
+		std::vector<u8> ba, bb;
+		if (Path(a).read_entire_file(ba).code != 0 || Path(b).read_entire_file(bb).code != 0) {
+			return false;
+		}
+		return ba == bb;
+	};
+	auto queue_art_repair_wo_lock = [&](DownloadedTrack &dt, bool clear_thumb_url, bool delete_cached_art) {
+		if (clear_thumb_url) {
+			dt.track.thumbnail_url.clear();
+		}
+		if (delete_cached_art) {
+			std::string artp = art_path_for(dt.track.video_id);
+			if (!artp.empty()) {
+				remove(artp.c_str());
+			}
+		}
+		if (!art_repair_ids.count(dt.track.video_id)) {
+			art_repair_ids.insert(dt.track.video_id);
+			art_repair_queue.push_back(dt.track);
+		}
+	};
+
+	bool repaired_any = false;
+	for (auto &dt : saved_tracks) {
+		if (is_mismatched_ytimg(dt.track.thumbnail_url, dt.track.video_id)) {
+			queue_art_repair_wo_lock(dt, true, true);
+			repaired_any = true;
+		} else {
+			std::string artp = art_path_for(dt.track.video_id);
+			if (!artp.empty() && !Path(artp).is_file()) {
+				queue_art_repair_wo_lock(dt, false, false);
+			}
+		}
+	}
+	for (const auto &col : saved_collections) {
+		if (col.kind != MusicCollection::Kind::PLAYLIST || col.track_ids.size() < 2) {
+			continue;
+		}
+		const std::string &first_id = col.track_ids[0];
+		auto first_it = track_index_by_id.find(first_id);
+		std::string first_thumb = (first_it != track_index_by_id.end()) ? saved_tracks[first_it->second].track.thumbnail_url : "";
+		std::string first_art = art_path_for(first_id);
+		for (size_t i = 1; i < col.track_ids.size(); i++) {
+			const std::string &tid = col.track_ids[i];
+			if (tid == first_id) {
+				continue;
+			}
+			auto it = track_index_by_id.find(tid);
+			if (it == track_index_by_id.end()) {
+				continue;
+			}
+			DownloadedTrack &dt = saved_tracks[it->second];
+			std::string artp = art_path_for(tid);
+			bool same_thumb = !first_thumb.empty() && dt.track.thumbnail_url == first_thumb;
+			bool same_file = !first_art.empty() && !artp.empty() && files_identical(first_art, artp);
+			if (same_thumb || same_file) {
+				queue_art_repair_wo_lock(dt, true, true);
+				repaired_any = true;
+			}
+		}
+	}
+	if (repaired_any) {
+		logger.info("downloads", "Queued cover art repair for " + std::to_string(art_repair_queue.size()) + " playlist track(s).");
+		save_index_wo_lock();
 	}
 }
 
@@ -456,6 +545,36 @@ static void worker_thread_func(void *) {
 		lock.unlock();
 
 		if (!has_job) {
+			// When idle on audio downloads and Wi-Fi is connected, repair any missing/poisoned cover art
+			MusicTrack art_job;
+			bool has_art_job = false;
+			if (var_wifi_state == 2) {
+				lock.lock();
+				if (!art_repair_queue.empty()) {
+					art_job = art_repair_queue.front();
+					art_repair_queue.pop_front();
+					art_repair_ids.erase(art_job.video_id);
+					has_art_job = true;
+				}
+				lock.unlock();
+			}
+			if (has_art_job) {
+				ensure_dirs();
+				std::string local_art = art_path_for(art_job.video_id);
+				std::string art_url = art_job.thumbnail_url.empty() ? music_video_thumbnail_url(art_job.video_id)
+				                                                    : music_thumbnail_url(art_job.thumbnail_url, 226);
+				if (!art_url.empty() && !local_art.empty() && !Path(local_art).is_file()) {
+					auto art_res = session.perform(HttpRequest::GET(art_url, {}));
+					if (!art_res.fail && art_res.status_code_is_success() && !art_res.data.empty()) {
+						Path(local_art).write_file(art_res.data.data(), art_res.data.size());
+						lock.lock();
+						state_version++;
+						var_need_refresh = true;
+						lock.unlock();
+					}
+				}
+				continue;
+			}
 			usleep(120000);
 			continue;
 		}
@@ -539,18 +658,52 @@ int enqueue_collection(const MusicCollection &collection) {
 	col.subtitle = collection.subtitle;
 	col.kind = collection.kind;
 	col.cover_video_id = collection.tracks[0].video_id;
+	bool is_album = (collection.kind == MusicCollection::Kind::ALBUM);
 
 	for (const auto &tr : collection.tracks) {
 		if (tr.video_id.empty()) {
 			continue;
 		}
 		col.track_ids.push_back(tr.video_id);
-		if (!track_index_by_id.count(tr.video_id) && !queued_ids.count(tr.video_id)) {
+		auto existing_it = track_index_by_id.find(tr.video_id);
+		if (existing_it != track_index_by_id.end()) {
+			// Refresh metadata & repair per-track artwork for already-downloaded playlist tracks
+			DownloadedTrack &dt = saved_tracks[existing_it->second];
+			if (!tr.title.empty()) {
+				dt.track.title = tr.title;
+			}
+			if (!tr.artist.empty()) {
+				dt.track.artist = tr.artist;
+			}
+			if (!tr.album.empty()) {
+				dt.track.album = tr.album;
+			}
+			if (!tr.duration_text.empty()) {
+				dt.track.duration_text = tr.duration_text;
+			}
+			if (!is_album) {
+				bool poisoned = (!collection.thumbnail_url.empty() && dt.track.thumbnail_url == collection.thumbnail_url &&
+				                 tr.video_id != collection.tracks[0].video_id);
+				bool has_better_thumb = (!tr.thumbnail_url.empty() && dt.track.thumbnail_url != tr.thumbnail_url);
+				if (poisoned || has_better_thumb) {
+					dt.track.thumbnail_url = tr.thumbnail_url;
+					std::string artp = art_path_for(tr.video_id);
+					if (!artp.empty()) {
+						remove(artp.c_str());
+					}
+					if (!art_repair_ids.count(tr.video_id)) {
+						art_repair_ids.insert(tr.video_id);
+						art_repair_queue.push_back(dt.track);
+					}
+				}
+			}
+		} else if (!queued_ids.count(tr.video_id)) {
 			MusicTrack copy = tr;
-			if (copy.thumbnail_url.empty() && !collection.thumbnail_url.empty()) {
+			// Only albums share one cover art across all tracks; playlists keep each song's own artwork
+			if (is_album && copy.thumbnail_url.empty() && !collection.thumbnail_url.empty()) {
 				copy.thumbnail_url = collection.thumbnail_url;
 			}
-			if (copy.album.empty() && collection.kind == MusicCollection::Kind::ALBUM) {
+			if (is_album && copy.album.empty()) {
 				copy.album = collection.title;
 			}
 			download_queue.push_back(copy);
@@ -790,6 +943,8 @@ void delete_all() {
 	saved_tracks.clear();
 	saved_collections.clear();
 	track_index_by_id.clear();
+	art_repair_queue.clear();
+	art_repair_ids.clear();
 	save_index_wo_lock();
 	state_version++;
 	var_need_refresh = true;

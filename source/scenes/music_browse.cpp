@@ -569,7 +569,8 @@ static void process_actions_wo_lock() {
 		main_view->reset_holding_status();
 		if (index < (int)collection.tracks.size()) {
 			MusicTrack tr = collection.tracks[index];
-			if (tr.thumbnail_url.empty() && !collection.thumbnail_url.empty()) {
+			if (collection.kind == MusicCollection::Kind::ALBUM && tr.thumbnail_url.empty() &&
+			    !collection.thumbnail_url.empty()) {
 				tr.thumbnail_url = collection.thumbnail_url;
 			}
 			bool saved = Downloads::is_downloaded(tr.video_id);

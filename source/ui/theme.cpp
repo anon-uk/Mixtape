@@ -107,47 +107,47 @@ static u32 tonal_color(float hue_deg, float target_chroma, float tone, u8 alpha 
 static ColorScheme generate_scheme(u8 seed_r, u8 seed_g, u8 seed_b, bool dark) {
 	Oklch seed = rgb_to_oklch(seed_r, seed_g, seed_b);
 
-	// Material 3 Expressive: vibrant chroma boost + playful analogous secondary & triadic tertiary
+	// Material 3 Expressive: rich chroma tuned for Nintendo 3DS LCDs so whole-app cover-art tinting pops
 	bool low_chroma = seed.C < 0.025f;
 	float h_primary = low_chroma ? 275.0f : seed.H;
-	float c_primary = low_chroma ? 0.055f : clampf(seed.C * 1.18f, 0.13f, 0.23f);
+	float c_primary = low_chroma ? 0.065f : clampf(seed.C * 1.25f, 0.15f, 0.25f);
 	float h_secondary = std::fmod(h_primary + 18.0f, 360.0f);
-	float c_secondary = low_chroma ? 0.035f : clampf(c_primary * 0.52f, 0.06f, 0.11f);
+	float c_secondary = low_chroma ? 0.045f : clampf(c_primary * 0.60f, 0.08f, 0.14f);
 	float h_tertiary = std::fmod(h_primary + 65.0f, 360.0f);
-	float c_tertiary = low_chroma ? 0.075f : clampf(c_primary * 0.90f, 0.11f, 0.20f);
-	float c_neutral = low_chroma ? 0.008f : 0.016f;
-	float c_neutral_var = low_chroma ? 0.014f : 0.034f;
+	float c_tertiary = low_chroma ? 0.085f : clampf(c_primary * 0.95f, 0.13f, 0.22f);
+	float c_neutral = low_chroma ? 0.012f : 0.034f;
+	float c_neutral_var = low_chroma ? 0.022f : 0.058f;
 	float h_error = 25.0f;
-	float c_error = 0.17f;
+	float c_error = 0.18f;
 
 	ColorScheme s{};
 	if (dark) {
-		s.surface = tonal_color(h_primary, c_neutral, 7.0f);
-		s.surface_container_lowest = tonal_color(h_primary, c_neutral, 4.0f);
-		s.surface_container_low = tonal_color(h_primary, c_neutral * 1.15f, 11.5f);
-		s.surface_container = tonal_color(h_primary, c_neutral * 1.25f, 15.0f);
-		s.surface_container_high = tonal_color(h_primary, c_neutral * 1.35f, 20.0f);
-		s.surface_container_highest = tonal_color(h_primary, c_neutral * 1.45f, 25.5f);
+		s.surface = tonal_color(h_primary, c_neutral, 8.0f);
+		s.surface_container_lowest = tonal_color(h_primary, c_neutral * 0.85f, 4.5f);
+		s.surface_container_low = tonal_color(h_primary, c_neutral * 1.25f, 13.0f);
+		s.surface_container = tonal_color(h_primary, c_neutral * 1.40f, 17.0f);
+		s.surface_container_high = tonal_color(h_primary, c_neutral * 1.55f, 22.5f);
+		s.surface_container_highest = tonal_color(h_primary, c_neutral * 1.70f, 28.0f);
 
-		s.on_surface = tonal_color(h_primary, c_neutral, 93.0f);
-		s.on_surface_variant = tonal_color(h_primary, c_neutral_var, 76.0f);
-		s.outline = tonal_color(h_primary, c_neutral_var, 56.0f);
-		s.outline_variant = tonal_color(h_primary, c_neutral_var, 30.0f);
+		s.on_surface = tonal_color(h_primary, c_neutral * 0.6f, 94.0f);
+		s.on_surface_variant = tonal_color(h_primary, c_neutral_var, 78.0f);
+		s.outline = tonal_color(h_primary, c_neutral_var, 58.0f);
+		s.outline_variant = tonal_color(h_primary, c_neutral_var, 34.0f);
 
 		s.primary = tonal_color(h_primary, c_primary, 79.0f);
-		s.on_primary = tonal_color(h_primary, c_primary * 0.7f, 15.0f);
-		s.primary_container = tonal_color(h_primary, c_primary * 0.92f, 30.0f);
-		s.on_primary_container = tonal_color(h_primary, c_primary * 0.45f, 94.0f);
+		s.on_primary = tonal_color(h_primary, c_primary * 0.7f, 14.0f);
+		s.primary_container = tonal_color(h_primary, c_primary * 0.95f, 32.0f);
+		s.on_primary_container = tonal_color(h_primary, c_primary * 0.45f, 95.0f);
 
 		s.secondary = tonal_color(h_secondary, c_secondary, 80.0f);
-		s.on_secondary = tonal_color(h_secondary, c_secondary, 18.0f);
-		s.secondary_container = tonal_color(h_secondary, c_secondary * 1.05f, 28.0f);
-		s.on_secondary_container = tonal_color(h_secondary, c_secondary * 0.6f, 92.0f);
+		s.on_secondary = tonal_color(h_secondary, c_secondary, 16.0f);
+		s.secondary_container = tonal_color(h_secondary, c_secondary * 1.15f, 30.0f);
+		s.on_secondary_container = tonal_color(h_secondary, c_secondary * 0.6f, 93.0f);
 
 		s.tertiary = tonal_color(h_tertiary, c_tertiary, 80.0f);
-		s.on_tertiary = tonal_color(h_tertiary, c_tertiary * 0.7f, 16.0f);
-		s.tertiary_container = tonal_color(h_tertiary, c_tertiary * 0.85f, 29.0f);
-		s.on_tertiary_container = tonal_color(h_tertiary, c_tertiary * 0.45f, 93.0f);
+		s.on_tertiary = tonal_color(h_tertiary, c_tertiary * 0.7f, 15.0f);
+		s.tertiary_container = tonal_color(h_tertiary, c_tertiary * 0.90f, 31.0f);
+		s.on_tertiary_container = tonal_color(h_tertiary, c_tertiary * 0.45f, 94.0f);
 
 		s.error = tonal_color(h_error, c_error, 78.0f);
 		s.on_error = tonal_color(h_error, c_error, 16.0f);
@@ -157,37 +157,37 @@ static ColorScheme generate_scheme(u8 seed_r, u8 seed_g, u8 seed_b, bool dark) {
 		s.inverse_surface = tonal_color(h_primary, c_neutral, 91.0f);
 		s.inverse_on_surface = tonal_color(h_primary, c_neutral, 16.0f);
 
-		s.hero_top = tonal_color(h_primary, c_primary * 0.52f, 16.5f);
+		s.hero_top = tonal_color(h_primary, c_primary * 0.72f, 23.0f);
 		s.hero_bottom = s.surface;
-		s.hero_blob = tonal_color(h_primary, c_primary * 0.75f, 26.0f, 0x55);
+		s.hero_blob = tonal_color(h_primary, c_primary * 0.85f, 34.0f, 0x80);
 		s.scrim = 0x99000000;
 	} else {
-		s.surface = tonal_color(h_primary, c_neutral, 97.5f);
-		s.surface_container_lowest = tonal_color(h_primary, c_neutral * 0.5f, 100.0f);
-		s.surface_container_low = tonal_color(h_primary, c_neutral * 1.15f, 94.5f);
-		s.surface_container = tonal_color(h_primary, c_neutral * 1.3f, 91.5f);
-		s.surface_container_high = tonal_color(h_primary, c_neutral * 1.45f, 88.0f);
-		s.surface_container_highest = tonal_color(h_primary, c_neutral * 1.55f, 84.5f);
+		s.surface = tonal_color(h_primary, c_neutral * 0.9f, 96.0f);
+		s.surface_container_lowest = tonal_color(h_primary, c_neutral * 0.45f, 99.5f);
+		s.surface_container_low = tonal_color(h_primary, c_neutral * 1.2f, 92.5f);
+		s.surface_container = tonal_color(h_primary, c_neutral * 1.4f, 89.0f);
+		s.surface_container_high = tonal_color(h_primary, c_neutral * 1.55f, 85.0f);
+		s.surface_container_highest = tonal_color(h_primary, c_neutral * 1.7f, 81.0f);
 
 		s.on_surface = tonal_color(h_primary, c_neutral, 11.0f);
-		s.on_surface_variant = tonal_color(h_primary, c_neutral_var, 32.0f);
-		s.outline = tonal_color(h_primary, c_neutral_var, 48.0f);
-		s.outline_variant = tonal_color(h_primary, c_neutral_var, 79.0f);
+		s.on_surface_variant = tonal_color(h_primary, c_neutral_var, 30.0f);
+		s.outline = tonal_color(h_primary, c_neutral_var, 46.0f);
+		s.outline_variant = tonal_color(h_primary, c_neutral_var, 75.0f);
 
 		s.primary = tonal_color(h_primary, c_primary, 42.0f);
 		s.on_primary = tonal_color(h_primary, c_primary * 0.2f, 99.0f);
-		s.primary_container = tonal_color(h_primary, c_primary * 0.72f, 88.0f);
-		s.on_primary_container = tonal_color(h_primary, c_primary * 0.85f, 15.0f);
+		s.primary_container = tonal_color(h_primary, c_primary * 0.78f, 86.0f);
+		s.on_primary_container = tonal_color(h_primary, c_primary * 0.85f, 14.0f);
 
 		s.secondary = tonal_color(h_secondary, c_secondary, 42.0f);
 		s.on_secondary = tonal_color(h_secondary, c_secondary * 0.2f, 99.0f);
-		s.secondary_container = tonal_color(h_secondary, c_secondary * 0.9f, 87.0f);
-		s.on_secondary_container = tonal_color(h_secondary, c_secondary * 0.85f, 16.0f);
+		s.secondary_container = tonal_color(h_secondary, c_secondary * 0.95f, 85.0f);
+		s.on_secondary_container = tonal_color(h_secondary, c_secondary * 0.85f, 15.0f);
 
 		s.tertiary = tonal_color(h_tertiary, c_tertiary, 42.0f);
 		s.on_tertiary = tonal_color(h_tertiary, c_tertiary * 0.2f, 99.0f);
-		s.tertiary_container = tonal_color(h_tertiary, c_tertiary * 0.72f, 88.0f);
-		s.on_tertiary_container = tonal_color(h_tertiary, c_tertiary * 0.85f, 15.0f);
+		s.tertiary_container = tonal_color(h_tertiary, c_tertiary * 0.78f, 86.0f);
+		s.on_tertiary_container = tonal_color(h_tertiary, c_tertiary * 0.85f, 14.0f);
 
 		s.error = tonal_color(h_error, c_error, 43.0f);
 		s.on_error = tonal_color(h_error, 0.02f, 99.0f);
@@ -197,9 +197,9 @@ static ColorScheme generate_scheme(u8 seed_r, u8 seed_g, u8 seed_b, bool dark) {
 		s.inverse_surface = tonal_color(h_primary, c_neutral, 19.0f);
 		s.inverse_on_surface = tonal_color(h_primary, c_neutral, 95.0f);
 
-		s.hero_top = tonal_color(h_primary, c_primary * 0.45f, 90.0f);
+		s.hero_top = tonal_color(h_primary, c_primary * 0.62f, 84.5f);
 		s.hero_bottom = s.surface;
-		s.hero_blob = tonal_color(h_primary, c_primary * 0.75f, 80.0f, 0x60);
+		s.hero_blob = tonal_color(h_primary, c_primary * 0.80f, 76.0f, 0x78);
 		s.scrim = 0x70000000;
 	}
 	return s;

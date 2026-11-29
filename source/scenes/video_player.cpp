@@ -1635,8 +1635,8 @@ static void draw_now_playing_top() {
 			u8 r, g, b;
 			if (thumbnail_get_dominant_color(handle, &r, &g, &b)) {
 				Theme::set_seed_color(r, g, b);
+				theme_applied_art_handle = handle;
 			}
-			theme_applied_art_handle = handle;
 		}
 		int w = 0, h = 0;
 		thumbnail_get_dimensions(handle, &w, &h);

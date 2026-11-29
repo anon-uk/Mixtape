@@ -535,14 +535,63 @@ void Draw_top_ui(void) {
 	const auto &t = Theme::current();
 	Draw_texture(var_square_image[0], t.surface_container, 0.0, 0.0, 400.0, 15.0);
 	Draw_texture(var_square_image[0], t.outline_variant, 0.0, 15.0, 400.0, 1.0);
-	Draw_texture(wifi_icon_image[var_wifi_signal], t.on_surface, 360.0, 0.0, 15.0, 15.0);
-	Draw_texture(battery_level_icon_image[var_battery_level_raw / 5], DEF_DRAW_NO_COLOR, 315.0, 0.0, 30.0, 15.0);
-	Draw_texture(eco_image[var_eco_mode], DEF_DRAW_NO_COLOR, 345.0, 0.0, 15.0, 15.0);
-	if (var_battery_charge) {
-		Draw_texture(battery_charge_icon_image[0], DEF_DRAW_NO_COLOR, 295.0, 0.0, 20.0, 15.0);
+
+	// Left: date / time (and FPS when enabled)
+	Draw(var_status, 6.0, 0.8, 0.42, 0.42, t.on_surface);
+
+	// Right-aligned Material 3 Expressive vector status indicators
+	float rx = 394.0f;
+
+	// 1. Battery icon (vector rounded shell + dynamic fill + terminal nub)
+	int pct = std::max(0, std::min(100, var_battery_level_raw));
+	u32 bat_accent = var_battery_charge ? t.tertiary : (pct <= 20 ? t.error : t.primary);
+	u32 bat_border = var_battery_charge ? t.tertiary : (pct <= 20 ? t.error : t.on_surface_variant);
+	float bat_x = rx - 24.0f;
+	Draw_rounded_rect(bat_x + 22.0f, 5.0f, 2.0f, 5.0f, 1.0f, bat_border);
+	Draw_rounded_rect_outline(bat_x, 2.5f, 22.0f, 10.0f, 2.5f, 1.2f, t.surface_container_highest, bat_border);
+	float fill_w = 18.4f * ((float)pct / 100.0f);
+	if (fill_w > 1.2f) {
+		Draw_rounded_rect(bat_x + 1.8f, 4.3f, fill_w, 6.4f, 1.2f, bat_accent);
 	}
-	Draw(var_status, 6.0, 0.5, 0.43, 0.43, t.on_surface);
-	Draw(std::to_string(var_battery_level_raw), 322.5, 1.25, 0.4, 0.4, DEF_DRAW_BLACK);
+	rx = bat_x - 4.0f;
+
+	// 2. Battery percentage (with '+' prefix while charging)
+	std::string bat_str = (var_battery_charge ? "+" : "") + std::to_string(pct) + "%";
+	u32 bat_txt_col = var_battery_charge ? t.tertiary : (pct <= 20 ? t.error : t.on_surface_variant);
+	Draw_right(bat_str, rx, 1.0f, 0.40f, 0.40f, bat_txt_col);
+	rx -= Draw_get_width(bat_str, 0.40f) + 7.0f;
+
+	// 3. Wi-Fi signal bars when connected, or tonal Offline pill when disconnected
+	if (var_wifi_state == 2 && var_wifi_signal <= 3) {
+		int active_bars = (int)var_wifi_signal + 1;
+		constexpr float BAR_W = 2.5f;
+		constexpr float BAR_GAP = 1.5f;
+		constexpr float TOTAL_W = BAR_W * 4.0f + BAR_GAP * 3.0f;
+		static const float BAR_H[4] = {3.2f, 5.4f, 7.6f, 9.8f};
+		float bx = rx - TOTAL_W;
+		for (int i = 0; i < 4; i++) {
+			float h = BAR_H[i];
+			u32 col = (i < active_bars) ? t.primary : t.surface_container_highest;
+			Draw_rounded_rect(bx + i * (BAR_W + BAR_GAP), 12.5f - h, BAR_W, h, 1.0f, col);
+		}
+		rx = bx - 7.0f;
+	} else {
+		std::string off_lbl = LOCALIZED(OFFLINE_BADGE);
+		if (off_lbl.empty()) {
+			off_lbl = "Offline";
+		}
+		float pw = Draw_get_width(off_lbl, 0.34f) + 8.0f;
+		Draw_pill(rx - pw, 2.0f, pw, 11.0f, t.tertiary_container);
+		Draw_xy_centered(off_lbl, rx - pw, rx, 1.0f, 13.0f, 0.34f, 0.34f, t.on_tertiary_container);
+		rx -= pw + 6.0f;
+	}
+
+	// 4. Eco mode tonal pill (when enabled)
+	if (var_eco_mode) {
+		float ew = Draw_get_width("ECO", 0.34f) + 8.0f;
+		Draw_pill(rx - ew, 2.0f, ew, 11.0f, t.secondary_container);
+		Draw_xy_centered("ECO", rx - ew, rx, 1.0f, 13.0f, 0.34f, 0.34f, t.on_secondary_container);
+	}
 }
 
 void Draw_bot_ui(void) {
