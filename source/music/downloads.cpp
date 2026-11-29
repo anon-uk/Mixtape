@@ -1,0 +1,813 @@
+#include "music/downloads.hpp"
+#include "headers.hpp"
+#include "network_decoder/network_io.hpp"
+#include "youtube_parser/parser.hpp"
+#include "rapidjson_wrapper.hpp"
+#include "rapidjson/stringbuffer.h"
+#include "rapidjson/writer.h"
+#include <sys/stat.h>
+#include <deque>
+#include <map>
+#include <set>
+#include <cstdio>
+#include <cstring>
+
+namespace Downloads {
+
+namespace {
+
+constexpr u64 CHUNK_SIZE = 256 * 1024; // 256 KB range chunks (gentle on 3DS RAM & avoids YT throttling)
+constexpr int MAX_CHUNK_RETRIES = 3;
+
+Mutex lock;
+Thread worker_thread = NULL;
+volatile bool running = false;
+volatile bool cancel_current = false;
+
+std::vector<DownloadedTrack> saved_tracks;
+std::map<std::string, size_t> track_index_by_id;
+std::vector<DownloadedCollection> saved_collections;
+
+std::deque<MusicTrack> download_queue;
+std::set<std::string> queued_ids;
+ActiveDownloadStatus active_status;
+int state_version = 0;
+
+static std::string base_dir() { return DEF_MAIN_DIR + "downloads/"; }
+static std::string audio_dir() { return base_dir() + "audio/"; }
+static std::string art_dir() { return base_dir() + "art/"; }
+static std::string index_path() { return base_dir() + "index.json"; }
+static std::string index_tmp_path() { return base_dir() + "index.json.tmp"; }
+
+static std::string sanitize_id(const std::string &id) {
+	std::string out;
+	out.reserve(id.size());
+	for (char c : id) {
+		if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '-') {
+			out.push_back(c);
+		}
+	}
+	return out;
+}
+
+static std::string audio_path_for(const std::string &video_id) {
+	std::string safe = sanitize_id(video_id);
+	return safe.empty() ? "" : audio_dir() + safe + ".m4a";
+}
+
+static std::string art_path_for(const std::string &video_id) {
+	std::string safe = sanitize_id(video_id);
+	return safe.empty() ? "" : art_dir() + safe + ".jpg";
+}
+
+static void ensure_dirs() {
+	auto make_dir = [](const std::string &p) {
+		std::string cur;
+		for (size_t i = 0; i < p.size(); i++) {
+			cur.push_back(p[i]);
+			if (p[i] == '/' && cur.size() > 1) {
+				mkdir(cur.substr(0, cur.size() - 1).c_str(), 0777);
+			}
+		}
+		if (!cur.empty() && cur.back() != '/') {
+			mkdir(cur.c_str(), 0777);
+		}
+	};
+	make_dir(base_dir());
+	make_dir(audio_dir());
+	make_dir(art_dir());
+}
+
+static void rebuild_index_map_wo_lock() {
+	track_index_by_id.clear();
+	for (size_t i = 0; i < saved_tracks.size(); i++) {
+		track_index_by_id[saved_tracks[i].track.video_id] = i;
+	}
+}
+
+static std::string remove_url_param(const std::string &url, const std::string &param) {
+	std::string res;
+	for (size_t i = 0; i < url.size();) {
+		if (url[i] == '&' || url[i] == '?') {
+			if (url.substr(i + 1, param.size() + 1) == param + "=") {
+				i = std::find(url.begin() + i + 1, url.end(), '&') - url.begin();
+			} else {
+				res.push_back(url[i++]);
+			}
+		} else {
+			res.push_back(url[i++]);
+		}
+	}
+	return res;
+}
+
+static void save_index_wo_lock() {
+	ensure_dirs();
+	rapidjson::StringBuffer sb;
+	rapidjson::Writer<rapidjson::StringBuffer> w(sb);
+
+	w.StartObject();
+	w.Key("version");
+	w.Int(1);
+
+	w.Key("tracks");
+	w.StartArray();
+	for (const auto &dt : saved_tracks) {
+		w.StartObject();
+		w.Key("video_id");
+		w.String(dt.track.video_id.c_str());
+		w.Key("title");
+		w.String(dt.track.title.c_str());
+		w.Key("artist");
+		w.String(dt.track.artist.c_str());
+		w.Key("album");
+		w.String(dt.track.album.c_str());
+		w.Key("duration_text");
+		w.String(dt.track.duration_text.c_str());
+		w.Key("thumbnail_url");
+		w.String(dt.track.thumbnail_url.c_str());
+		w.Key("file_size");
+		w.Uint64(dt.file_size);
+		w.Key("downloaded_at");
+		w.Uint64(dt.downloaded_at);
+		w.EndObject();
+	}
+	w.EndArray();
+
+	w.Key("collections");
+	w.StartArray();
+	for (const auto &col : saved_collections) {
+		w.StartObject();
+		w.Key("id");
+		w.String(col.id.c_str());
+		w.Key("title");
+		w.String(col.title.c_str());
+		w.Key("subtitle");
+		w.String(col.subtitle.c_str());
+		w.Key("kind");
+		w.Int((int)col.kind);
+		w.Key("cover_video_id");
+		w.String(col.cover_video_id.c_str());
+		w.Key("track_ids");
+		w.StartArray();
+		for (const auto &tid : col.track_ids) {
+			w.String(tid.c_str());
+		}
+		w.EndArray();
+		w.EndObject();
+	}
+	w.EndArray();
+
+	w.EndObject();
+
+	std::string json_str(sb.GetString(), sb.GetSize());
+	AtomicFileIO io(index_path(), index_tmp_path());
+	auto res = io.save(json_str);
+	if (res.code != 0) {
+		logger.error("downloads", "Failed saving index.json: " + res.string);
+	}
+}
+
+static void load_index_wo_lock() {
+	saved_tracks.clear();
+	saved_collections.clear();
+	track_index_by_id.clear();
+
+	AtomicFileIO io(index_path(), index_tmp_path());
+	auto loaded = io.load([](const std::string &buf) {
+		if (buf.empty()) {
+			return false;
+		}
+		rapidjson::Document doc;
+		doc.Parse(buf.c_str());
+		return !doc.HasParseError() && doc.IsObject() && doc.HasMember("tracks");
+	});
+	if (loaded.first.code != 0 || loaded.second.empty()) {
+		return;
+	}
+
+	rapidjson::Document doc;
+	std::string err;
+	RJson root = RJson::parse(doc, loaded.second.c_str(), err);
+	if (!root.is_valid()) {
+		logger.error("downloads", "Failed parsing index.json: " + err);
+		return;
+	}
+
+	for (auto item : root["tracks"].array_items()) {
+		DownloadedTrack dt;
+		dt.track.video_id = item["video_id"].string_value();
+		dt.track.title = item["title"].string_value();
+		dt.track.artist = item["artist"].string_value();
+		dt.track.album = item["album"].string_value();
+		dt.track.duration_text = item["duration_text"].string_value();
+		dt.track.thumbnail_url = item["thumbnail_url"].string_value();
+		dt.file_size = (u64)item["file_size"].double_value();
+		dt.downloaded_at = (u64)item["downloaded_at"].double_value();
+		if (dt.track.video_id.empty()) {
+			continue;
+		}
+		std::string apath = audio_path_for(dt.track.video_id);
+		if (!apath.empty() && Path(apath).is_file()) {
+			u64 actual_size = 0;
+			if (Path(apath).get_size(actual_size).code == 0 && actual_size > 0) {
+				dt.file_size = actual_size;
+				saved_tracks.push_back(dt);
+			}
+		}
+	}
+	rebuild_index_map_wo_lock();
+
+	for (auto item : root["collections"].array_items()) {
+		DownloadedCollection col;
+		col.id = item["id"].string_value();
+		col.title = item["title"].string_value();
+		col.subtitle = item["subtitle"].string_value();
+		col.kind = (MusicCollection::Kind)item["kind"].int_value();
+		col.cover_video_id = item["cover_video_id"].string_value();
+		for (auto tid : item["track_ids"].array_items()) {
+			std::string id = tid.string_value();
+			if (!id.empty()) {
+				col.track_ids.push_back(id);
+			}
+		}
+		if (!col.id.empty() && !col.track_ids.empty()) {
+			saved_collections.push_back(col);
+		}
+	}
+}
+
+static bool download_one_track(NetworkSessionList &session, MusicTrack track, std::string &err_out) {
+	ensure_dirs();
+	std::string apath = audio_path_for(track.video_id);
+	std::string part_path = apath + ".part";
+	if (apath.empty()) {
+		err_out = "Invalid track ID";
+		return false;
+	}
+
+	logger.info("downloads", "Resolving stream for " + track.video_id);
+	YouTubeVideoDetail detail = youtube_resolve_audio_with_session(session, track.video_id);
+	if (!running || cancel_current) {
+		err_out = "Cancelled";
+		return false;
+	}
+	if (!detail.is_audio_playable()) {
+		err_out = !detail.playability_reason.empty() ? detail.playability_reason
+		          : !detail.error.empty()            ? detail.error
+		                                             : "No audio stream";
+		return false;
+	}
+	if (detail.is_livestream) {
+		err_out = "Cannot download livestreams";
+		return false;
+	}
+
+	// Fill missing metadata from resolved detail
+	if (track.title.empty()) {
+		track.title = detail.title;
+	}
+	if (track.artist.empty()) {
+		track.artist = detail.author.name;
+	}
+	if (track.duration_text.empty() && detail.duration_ms > 0) {
+		track.duration_text = Util_convert_seconds_to_time((double)detail.duration_ms / 1000.0);
+	}
+
+	// Download cover art JPEG (best effort, 226x226 square for crisp top screen + dynamic theme)
+	std::string art_url = track.thumbnail_url.empty() ? music_video_thumbnail_url(track.video_id)
+	                                                  : music_thumbnail_url(track.thumbnail_url, 226);
+	std::string local_art = art_path_for(track.video_id);
+	if (!art_url.empty() && !local_art.empty() && !Path(local_art).is_file()) {
+		auto art_res = session.perform(HttpRequest::GET(art_url, {}));
+		if (!art_res.fail && art_res.status_code_is_success() && !art_res.data.empty()) {
+			Path(local_art).write_file(art_res.data.data(), art_res.data.size());
+		}
+	}
+
+	if (!running || cancel_current) {
+		err_out = "Cancelled";
+		return false;
+	}
+
+	std::string stream_url = detail.audio_stream_url;
+	int64_t total_len = extract_stream_length(stream_url);
+	if (total_len < 0) {
+		total_len = 0;
+	}
+
+	FILE *fp = fopen(part_path.c_str(), "wb");
+	if (!fp) {
+		err_out = "Failed to open SD file";
+		return false;
+	}
+
+	u64 downloaded = 0;
+	bool ok = true;
+	while (running && !cancel_current) {
+		if (total_len > 0 && downloaded >= (u64)total_len) {
+			break;
+		}
+		u64 start = downloaded;
+		u64 end = (total_len > 0) ? std::min<u64>(start + CHUNK_SIZE, (u64)total_len) : (start + CHUNK_SIZE);
+		u64 expected_len = end - start;
+
+		NetworkResult res;
+		bool chunk_ok = false;
+		for (int attempt = 0; attempt < MAX_CHUNK_RETRIES && running && !cancel_current; attempt++) {
+			if (total_len == 0) {
+				res = session.perform(HttpRequest::GET(
+				    stream_url, {{"Range", "bytes=" + std::to_string(start) + "-" + std::to_string(end - 1)}}));
+			} else {
+				res = session.perform(HttpRequest::GET(
+				    stream_url + "&range=" + std::to_string(start) + "-" + std::to_string(end - 1), {}));
+			}
+			if (!res.redirected_url.empty()) {
+				stream_url = remove_url_param(res.redirected_url, "range");
+			}
+			if (!res.fail && res.status_code_is_success() && !res.data.empty()) {
+				if (total_len == 0) {
+					std::string cr = res.get_header("Content-Range");
+					size_t slash = cr.find('/');
+					if (slash != std::string::npos) {
+						char *endp = NULL;
+						long long parsed = strtoll(cr.c_str() + slash + 1, &endp, 10);
+						if (parsed > 0 && (!endp || *endp == '\0')) {
+							total_len = parsed;
+						}
+					}
+					if (total_len == 0 && res.status_code == 200) {
+						total_len = (int64_t)res.data.size();
+					}
+				}
+				if (total_len > 0 && res.data.size() != expected_len &&
+				    start + res.data.size() < (u64)total_len) {
+					// Short read before EOF — retry this chunk
+					continue;
+				}
+				chunk_ok = true;
+				break;
+			}
+			usleep(200000);
+		}
+
+		if (!chunk_ok) {
+			ok = false;
+			err_out = res.fail ? res.error : ("HTTP " + std::to_string(res.status_code));
+			break;
+		}
+
+		size_t written = fwrite(res.data.data(), 1, res.data.size(), fp);
+		if (written < res.data.size()) {
+			ok = false;
+			err_out = "SD write failed (card full?)";
+			break;
+		}
+		downloaded += written;
+
+		lock.lock();
+		active_status.progress = (total_len > 0) ? std::min(1.0f, (float)downloaded / (float)total_len) : 0.5f;
+		state_version++;
+		var_need_refresh = true;
+		lock.unlock();
+
+		if (total_len == 0 && written < CHUNK_SIZE) {
+			break;
+		}
+	}
+
+	fclose(fp);
+
+	if (!ok || !running || cancel_current || downloaded == 0) {
+		remove(part_path.c_str());
+		if (err_out.empty()) {
+			err_out = cancel_current ? "Cancelled" : "Download incomplete";
+		}
+		return false;
+	}
+
+	remove(apath.c_str());
+	if (rename(part_path.c_str(), apath.c_str()) != 0) {
+		remove(part_path.c_str());
+		err_out = "Failed finalizing file";
+		return false;
+	}
+
+	DownloadedTrack dt;
+	dt.track = track;
+	dt.file_size = downloaded;
+	dt.downloaded_at = (u64)time(NULL);
+
+	lock.lock();
+	if (track_index_by_id.count(track.video_id)) {
+		saved_tracks[track_index_by_id[track.video_id]] = dt;
+	} else {
+		saved_tracks.insert(saved_tracks.begin(), dt);
+		rebuild_index_map_wo_lock();
+	}
+	save_index_wo_lock();
+	state_version++;
+	var_need_refresh = true;
+	lock.unlock();
+
+	logger.info("downloads", "Saved " + track.video_id + " (" + format_bytes(downloaded) + ")");
+	return true;
+}
+
+static void worker_thread_func(void *) {
+	logger.info("downloads", "Worker thread started.");
+	NetworkSessionList session;
+	session.init();
+
+	while (running) {
+		MusicTrack next_track;
+		bool has_job = false;
+
+		lock.lock();
+		cancel_current = false;
+		while (!download_queue.empty()) {
+			MusicTrack candidate = download_queue.front();
+			download_queue.pop_front();
+			if (track_index_by_id.count(candidate.video_id)) {
+				queued_ids.erase(candidate.video_id);
+				continue;
+			}
+			next_track = candidate;
+			has_job = true;
+			active_status.active = true;
+			active_status.video_id = candidate.video_id;
+			active_status.title = candidate.title.empty() ? candidate.video_id : candidate.title;
+			active_status.progress = 0.0f;
+			active_status.queued_count = (int)download_queue.size() + 1;
+			active_status.last_error = "";
+			state_version++;
+			var_need_refresh = true;
+			break;
+		}
+		if (!has_job && active_status.active) {
+			active_status.active = false;
+			active_status.video_id = "";
+			active_status.title = "";
+			active_status.progress = 0.0f;
+			active_status.queued_count = 0;
+			state_version++;
+			var_need_refresh = true;
+		}
+		lock.unlock();
+
+		if (!has_job) {
+			usleep(120000);
+			continue;
+		}
+
+		std::string err;
+		bool ok = download_one_track(session, next_track, err);
+
+		lock.lock();
+		queued_ids.erase(next_track.video_id);
+		if (!ok && !cancel_current && running) {
+			active_status.last_error = err;
+			logger.warning("downloads", "Failed " + next_track.video_id + ": " + err);
+		}
+		active_status.queued_count = (int)download_queue.size();
+		if (download_queue.empty()) {
+			active_status.active = false;
+			active_status.video_id = "";
+			active_status.title = "";
+			active_status.progress = 0.0f;
+		}
+		state_version++;
+		var_need_refresh = true;
+		lock.unlock();
+	}
+
+	logger.info("downloads", "Worker thread exited.");
+	threadExit(0);
+}
+
+} // namespace
+
+void init() {
+	lock.lock();
+	ensure_dirs();
+	load_index_wo_lock();
+	state_version++;
+	lock.unlock();
+
+	running = true;
+	worker_thread = threadCreate(worker_thread_func, NULL, DEF_STACKSIZE, DEF_THREAD_PRIORITY_LOW, 0, false);
+	logger.info("downloads", "Initialized with " + std::to_string(saved_tracks.size()) + " downloaded track(s).");
+}
+
+void exit() {
+	running = false;
+	cancel_current = true;
+	if (worker_thread) {
+		threadJoin(worker_thread, 10000000000ULL);
+		threadFree(worker_thread);
+		worker_thread = NULL;
+	}
+}
+
+bool enqueue_track(const MusicTrack &track) {
+	if (track.video_id.empty()) {
+		return false;
+	}
+	lock.lock();
+	if (track_index_by_id.count(track.video_id) || queued_ids.count(track.video_id)) {
+		lock.unlock();
+		return false;
+	}
+	download_queue.push_back(track);
+	queued_ids.insert(track.video_id);
+	active_status.queued_count = (int)download_queue.size() + (active_status.active ? 1 : 0);
+	state_version++;
+	var_need_refresh = true;
+	lock.unlock();
+	return true;
+}
+
+int enqueue_collection(const MusicCollection &collection) {
+	if (collection.tracks.empty()) {
+		return 0;
+	}
+	int added = 0;
+	lock.lock();
+	DownloadedCollection col;
+	col.id = collection.browse_id.empty() ? ("col_" + collection.tracks[0].video_id) : collection.browse_id;
+	col.title = collection.title;
+	col.subtitle = collection.subtitle;
+	col.kind = collection.kind;
+	col.cover_video_id = collection.tracks[0].video_id;
+
+	for (const auto &tr : collection.tracks) {
+		if (tr.video_id.empty()) {
+			continue;
+		}
+		col.track_ids.push_back(tr.video_id);
+		if (!track_index_by_id.count(tr.video_id) && !queued_ids.count(tr.video_id)) {
+			MusicTrack copy = tr;
+			if (copy.thumbnail_url.empty() && !collection.thumbnail_url.empty()) {
+				copy.thumbnail_url = collection.thumbnail_url;
+			}
+			if (copy.album.empty() && collection.kind == MusicCollection::Kind::ALBUM) {
+				copy.album = collection.title;
+			}
+			download_queue.push_back(copy);
+			queued_ids.insert(copy.video_id);
+			added++;
+		}
+	}
+
+	// Insert or update saved collection entry
+	bool updated = false;
+	for (auto &existing : saved_collections) {
+		if (existing.id == col.id) {
+			existing = col;
+			updated = true;
+			break;
+		}
+	}
+	if (!updated && !col.track_ids.empty()) {
+		saved_collections.insert(saved_collections.begin(), col);
+	}
+	save_index_wo_lock();
+	active_status.queued_count = (int)download_queue.size() + (active_status.active ? 1 : 0);
+	state_version++;
+	var_need_refresh = true;
+	lock.unlock();
+	return added;
+}
+
+void cancel_pending() {
+	lock.lock();
+	download_queue.clear();
+	queued_ids.clear();
+	cancel_current = true;
+	active_status.queued_count = 0;
+	state_version++;
+	var_need_refresh = true;
+	lock.unlock();
+}
+
+bool is_downloaded(const std::string &video_id) {
+	if (video_id.empty()) {
+		return false;
+	}
+	lock.lock();
+	bool res = track_index_by_id.count(video_id) != 0;
+	lock.unlock();
+	return res;
+}
+
+bool is_downloading_or_queued(const std::string &video_id) {
+	if (video_id.empty()) {
+		return false;
+	}
+	lock.lock();
+	bool res = queued_ids.count(video_id) != 0 || (active_status.active && active_status.video_id == video_id);
+	lock.unlock();
+	return res;
+}
+
+bool get_track(const std::string &video_id, DownloadedTrack &out) {
+	lock.lock();
+	auto it = track_index_by_id.find(video_id);
+	if (it == track_index_by_id.end()) {
+		lock.unlock();
+		return false;
+	}
+	out = saved_tracks[it->second];
+	lock.unlock();
+	return true;
+}
+
+std::string get_local_audio_path(const std::string &video_id) {
+	if (!is_downloaded(video_id)) {
+		return "";
+	}
+	std::string p = audio_path_for(video_id);
+	return Path(p).is_file() ? p : "";
+}
+
+std::string get_local_art_path(const std::string &video_id) {
+	if (video_id.empty()) {
+		return "";
+	}
+	std::string p = art_path_for(video_id);
+	return Path(p).is_file() ? p : "";
+}
+
+std::vector<DownloadedTrack> get_tracks() {
+	lock.lock();
+	auto copy = saved_tracks;
+	lock.unlock();
+	return copy;
+}
+
+std::vector<DownloadedCollection> get_collections() {
+	lock.lock();
+	auto copy = saved_collections;
+	lock.unlock();
+	return copy;
+}
+
+bool build_offline_collection(const std::string &collection_id, MusicCollection &out) {
+	lock.lock();
+	const DownloadedCollection *found = NULL;
+	for (const auto &c : saved_collections) {
+		if (c.id == collection_id) {
+			found = &c;
+			break;
+		}
+	}
+	if (!found) {
+		lock.unlock();
+		return false;
+	}
+	out = MusicCollection();
+	out.browse_id = std::string(MUSIC_OFFLINE_PREFIX) + found->id;
+	out.title = found->title;
+	out.subtitle = found->subtitle;
+	out.kind = found->kind;
+	out.thumbnail_url = get_local_art_path(found->cover_video_id);
+	for (const auto &tid : found->track_ids) {
+		auto it = track_index_by_id.find(tid);
+		if (it != track_index_by_id.end()) {
+			MusicTrack tr = saved_tracks[it->second].track;
+			std::string art = get_local_art_path(tid);
+			if (!art.empty()) {
+				tr.thumbnail_url = art;
+			}
+			out.tracks.push_back(tr);
+		}
+	}
+	lock.unlock();
+	return true;
+}
+
+u64 get_total_bytes() {
+	lock.lock();
+	u64 total = 0;
+	for (const auto &dt : saved_tracks) {
+		total += dt.file_size;
+	}
+	lock.unlock();
+	return total;
+}
+
+int get_track_count() {
+	lock.lock();
+	int n = (int)saved_tracks.size();
+	lock.unlock();
+	return n;
+}
+
+ActiveDownloadStatus get_active_status() {
+	lock.lock();
+	auto copy = active_status;
+	lock.unlock();
+	return copy;
+}
+
+int get_version() {
+	lock.lock();
+	int v = state_version;
+	lock.unlock();
+	return v;
+}
+
+void delete_track(const std::string &video_id) {
+	if (video_id.empty()) {
+		return;
+	}
+	lock.lock();
+	auto it = track_index_by_id.find(video_id);
+	if (it != track_index_by_id.end()) {
+		saved_tracks.erase(saved_tracks.begin() + it->second);
+		rebuild_index_map_wo_lock();
+	}
+	std::string apath = audio_path_for(video_id);
+	std::string artp = art_path_for(video_id);
+	if (!apath.empty()) {
+		remove(apath.c_str());
+	}
+	if (!artp.empty()) {
+		remove(artp.c_str());
+	}
+	save_index_wo_lock();
+	state_version++;
+	var_need_refresh = true;
+	lock.unlock();
+}
+
+void delete_collection(const std::string &collection_id, bool delete_tracks_too) {
+	lock.lock();
+	std::vector<std::string> tids;
+	for (auto it = saved_collections.begin(); it != saved_collections.end(); ++it) {
+		if (it->id == collection_id) {
+			tids = it->track_ids;
+			saved_collections.erase(it);
+			break;
+		}
+	}
+	if (delete_tracks_too) {
+		for (const auto &tid : tids) {
+			auto idx = track_index_by_id.find(tid);
+			if (idx != track_index_by_id.end()) {
+				saved_tracks.erase(saved_tracks.begin() + idx->second);
+				rebuild_index_map_wo_lock();
+			}
+			std::string apath = audio_path_for(tid);
+			std::string artp = art_path_for(tid);
+			if (!apath.empty()) {
+				remove(apath.c_str());
+			}
+			if (!artp.empty()) {
+				remove(artp.c_str());
+			}
+		}
+	}
+	save_index_wo_lock();
+	state_version++;
+	var_need_refresh = true;
+	lock.unlock();
+}
+
+void delete_all() {
+	cancel_pending();
+	lock.lock();
+	for (const auto &dt : saved_tracks) {
+		std::string apath = audio_path_for(dt.track.video_id);
+		std::string artp = art_path_for(dt.track.video_id);
+		if (!apath.empty()) {
+			remove(apath.c_str());
+		}
+		if (!artp.empty()) {
+			remove(artp.c_str());
+		}
+	}
+	saved_tracks.clear();
+	saved_collections.clear();
+	track_index_by_id.clear();
+	save_index_wo_lock();
+	state_version++;
+	var_need_refresh = true;
+	lock.unlock();
+}
+
+std::string format_bytes(u64 bytes) {
+	char buf[32];
+	if (bytes >= 1024ULL * 1024ULL * 1024ULL) {
+		snprintf(buf, sizeof(buf), "%.2f GB", (double)bytes / (1024.0 * 1024.0 * 1024.0));
+	} else if (bytes >= 1024ULL * 1024ULL) {
+		snprintf(buf, sizeof(buf), "%.1f MB", (double)bytes / (1024.0 * 1024.0));
+	} else if (bytes >= 1024ULL) {
+		snprintf(buf, sizeof(buf), "%.0f KB", (double)bytes / 1024.0);
+	} else {
+		snprintf(buf, sizeof(buf), "%llu B", (unsigned long long)bytes);
+	}
+	return std::string(buf);
+}
+
+} // namespace Downloads
