@@ -173,3 +173,7 @@ música ao reproduzir playlists
 e filas.</INFO_TRACK_FADE>
 <ETA_LEFT>restantes</ETA_LEFT>
 <ESTIMATING_ETA>Calculando...</ESTIMATING_ETA>
+<CIRCLE_VISUALIZER>Visualizador circular</CIRCLE_VISUALIZER>
+<INFO_CIRCLE_VISUALIZER>Exibe um visualizador musical
+circular ao redor da capa do álbum
+na tela superior.</INFO_CIRCLE_VISUALIZER>

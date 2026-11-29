@@ -571,6 +571,22 @@ void Sem_init(void) {
 								misc_tasks_request(TASK_SAVE_SETTINGS);
 							}
 						}),
+					// Circular Music Visualizer (Now Playing top screen)
+					(new SelectorView(0, 0, 320, 38, true))
+						->set_texts({
+							(std::function<std::string ()>) []() { return LOCALIZED(OFF); },
+							(std::function<std::string ()>) []() { return LOCALIZED(ON); }
+						}, var_circle_visualizer)
+						->set_title([](const SelectorView &) { return LOCALIZED(CIRCLE_VISUALIZER); })
+						->set_info([](const SelectorView &) { return LOCALIZED(INFO_CIRCLE_VISUALIZER); })
+						->set_popup_height(60)
+						->set_on_change([](const SelectorView &view) {
+							if (var_circle_visualizer != (bool)view.selected_button) {
+								var_circle_visualizer = view.selected_button;
+								var_need_refresh = true;
+								misc_tasks_request(TASK_SAVE_SETTINGS);
+							}
+						}),
 					// Disable pull to refresh
 					(new SelectorView(0, 0, 320, 35, true))
 						->set_texts({

@@ -1,5 +1,11 @@
 # Changelog
 
+## v1.0.7
+
+- **Circular Music Visualizer (Now Playing top screen)**:
+  - Replaced the static circle behind the album art with a beat-synced, real-time 36-bar radial FFT audio visualizer (128-point Hann-windowed radix-2 FFT + timestamped ring buffer synced to live playback position, smooth AGC, fast-attack/smooth-decay ballistics, bass-reactive halo, and dynamic cover-art palette blending)
+  - Added a **Circle visualizer** (`Off` / `On`) toggle under **Settings → Display & UI** — when turned **Off**, the circle and visualizer bars are completely removed and the cover art expands to a clean full-size rounded square
+
 ## v1.0.6
 
 - **Dramatically faster app startup**:

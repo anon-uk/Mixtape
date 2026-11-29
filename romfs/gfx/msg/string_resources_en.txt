@@ -173,3 +173,7 @@ start and out at the end during
 playlist and queue playback.</INFO_TRACK_FADE>
 <ETA_LEFT>left</ETA_LEFT>
 <ESTIMATING_ETA>Estimating...</ESTIMATING_ETA>
+<CIRCLE_VISUALIZER>Circle visualizer</CIRCLE_VISUALIZER>
+<INFO_CIRCLE_VISUALIZER>Shows an audio-reactive circular
+music visualizer around the album
+art on the top screen.</INFO_CIRCLE_VISUALIZER>

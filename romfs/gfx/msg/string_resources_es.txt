@@ -173,3 +173,7 @@ y al final de cada canción en
 playlists y cola.</INFO_TRACK_FADE>
 <ETA_LEFT>restantes</ETA_LEFT>
 <ESTIMATING_ETA>Calculando...</ESTIMATING_ETA>
+<CIRCLE_VISUALIZER>Visualizador circular</CIRCLE_VISUALIZER>
+<INFO_CIRCLE_VISUALIZER>Muestra un visualizador musical
+circular alrededor de la carátula
+en la pantalla superior.</INFO_CIRCLE_VISUALIZER>

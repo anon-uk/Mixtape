@@ -62,6 +62,7 @@ void load_settings() {
 	var_hide_pointer = load_int("hide_pointer", 0);
 	var_night_mode = load_int("dark_theme", 1);
 	var_dynamic_theme = load_int("dynamic_theme", 1);
+	var_circle_visualizer = load_int("circle_visualizer", 1);
 	var_disable_pull_to_refresh = load_int("disable_pull_to_refresh", 0);
 	var_autoplay_level = std::min(2, std::max(0, load_int("autoplay_level", 2)));
 	var_track_fade_seconds = std::min(10, std::max(0, load_int("track_fade_seconds", 0)));
@@ -106,6 +107,7 @@ void save_settings() {
 	add_int("hide_pointer", var_hide_pointer);
 	add_int("dark_theme", var_night_mode);
 	add_int("dynamic_theme", var_dynamic_theme);
+	add_int("circle_visualizer", var_circle_visualizer);
 	add_int("disable_pull_to_refresh", var_disable_pull_to_refresh);
 	add_int("autoplay_level", var_autoplay_level);
 	add_int("track_fade_seconds", var_track_fade_seconds);

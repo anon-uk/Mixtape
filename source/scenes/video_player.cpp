@@ -87,6 +87,147 @@ float wave_amp_scale = 0.0f;
 u64 last_wave_ms = 0;
 float play_fab_radius = 26.0f;
 
+// Real-time circular audio visualizer (128-pt radix-2 FFT, beat-synced via timestamped ring buffer)
+constexpr int VIZ_FFT_N = 128;
+constexpr int VIZ_BANDS = 18;
+constexpr int VIZ_RING_SIZE = 96;
+struct VizFrame {
+	double pos = -1.0;
+	float bands[VIZ_BANDS] = {};
+	float bass = 0.0f;
+};
+Mutex viz_lock;
+VizFrame viz_ring[VIZ_RING_SIZE];
+int viz_ring_write = 0;
+float viz_smooth[VIZ_BANDS] = {};
+float viz_bass_smooth = 0.0f;
+float viz_agc_peak = 0.35f;
+float viz_max_level = 0.0f;
+
+static bool viz_luts_ready = false;
+static float viz_hann[VIZ_FFT_N];
+static int viz_bitrev[VIZ_FFT_N];
+static float viz_tw_cos[VIZ_FFT_N / 2];
+static float viz_tw_sin[VIZ_FFT_N / 2];
+static int viz_band_lo[VIZ_BANDS];
+static int viz_band_hi[VIZ_BANDS];
+
+static void viz_init_luts() {
+	if (viz_luts_ready) {
+		return;
+	}
+	constexpr float PI_F = 3.14159265358979323846f;
+	for (int i = 0; i < VIZ_FFT_N; i++) {
+		viz_hann[i] = 0.5f * (1.0f - std::cos(2.0f * PI_F * (float)i / (float)(VIZ_FFT_N - 1)));
+		int x = i, r = 0;
+		for (int b = 0; b < 7; b++) {
+			r = (r << 1) | (x & 1);
+			x >>= 1;
+		}
+		viz_bitrev[i] = r;
+	}
+	for (int i = 0; i < VIZ_FFT_N / 2; i++) {
+		float ang = -2.0f * PI_F * (float)i / (float)VIZ_FFT_N;
+		viz_tw_cos[i] = std::cos(ang);
+		viz_tw_sin[i] = std::sin(ang);
+	}
+	// Logarithmically spaced bin edges spanning FFT bins 1..63
+	static const int edges[VIZ_BANDS + 1] = {1, 2, 3, 4, 5, 6, 8, 10, 12, 15, 18, 22, 26, 31, 37, 44, 51, 58, 64};
+	for (int b = 0; b < VIZ_BANDS; b++) {
+		viz_band_lo[b] = edges[b];
+		viz_band_hi[b] = edges[b + 1];
+	}
+	viz_luts_ready = true;
+}
+
+static void viz_reset() {
+	viz_lock.lock();
+	for (int i = 0; i < VIZ_RING_SIZE; i++) {
+		viz_ring[i].pos = -1.0;
+	}
+	viz_ring_write = 0;
+	viz_lock.unlock();
+}
+
+static void viz_push_pcm(const int16_t *pcm, int total_frames, int ch, int sample_rate, double pos) {
+	if (!var_circle_visualizer || !pcm || total_frames <= 0 || ch <= 0 || sample_rate <= 0) {
+		return;
+	}
+	viz_init_luts();
+	int step = (sample_rate >= 36000) ? 2 : 1;
+	int needed = VIZ_FFT_N * step;
+	int slices = (total_frames >= needed * 2) ? 2 : 1;
+
+	float re[VIZ_FFT_N];
+	float im[VIZ_FFT_N];
+
+	for (int s = 0; s < slices; s++) {
+		int start_frame = (slices == 2) ? (s * (total_frames / 2)) : 0;
+		for (int i = 0; i < VIZ_FFT_N; i++) {
+			int fi = start_frame + i * step;
+			float sample = 0.0f;
+			if (fi < total_frames) {
+				int base = fi * ch;
+				if (ch == 1) {
+					sample = (float)pcm[base] * (1.0f / 32768.0f);
+				} else {
+					sample = ((float)pcm[base] + (float)pcm[base + 1]) * (0.5f / 32768.0f);
+				}
+			}
+			int rev = viz_bitrev[i];
+			re[rev] = sample * viz_hann[i];
+			im[rev] = 0.0f;
+		}
+		// In-place radix-2 Cooley-Tukey FFT (7 stages for N=128)
+		for (int len = 2; len <= VIZ_FFT_N; len <<= 1) {
+			int half = len >> 1;
+			int tw_step = VIZ_FFT_N / len;
+			for (int i = 0; i < VIZ_FFT_N; i += len) {
+				int tw = 0;
+				for (int j = 0; j < half; j++) {
+					float wr = viz_tw_cos[tw];
+					float wi = viz_tw_sin[tw];
+					tw += tw_step;
+					int u = i + j;
+					int v = u + half;
+					float tr = wr * re[v] - wi * im[v];
+					float ti = wr * im[v] + wi * re[v];
+					re[v] = re[u] - tr;
+					im[v] = im[u] - ti;
+					re[u] += tr;
+					im[u] += ti;
+				}
+			}
+		}
+
+		VizFrame vf;
+		vf.pos = pos + (double)start_frame / (double)sample_rate;
+		float bass_acc = 0.0f;
+		for (int b = 0; b < VIZ_BANDS; b++) {
+			float sum_sq = 0.0f;
+			int cnt = 0;
+			for (int k = viz_band_lo[b]; k < viz_band_hi[b]; k++) {
+				sum_sq += re[k] * re[k] + im[k] * im[k];
+				cnt++;
+			}
+			float rms = (cnt > 0) ? std::sqrt(sum_sq / (float)cnt) / (float)(VIZ_FFT_N * 0.25f) : 0.0f;
+			// Gentle treble tilt so vocals and hi-hats pop alongside deep bass
+			float tilted = rms * (1.0f + 0.07f * (float)b);
+			float compressed = std::log1pf(tilted * 8.0f);
+			vf.bands[b] = compressed;
+			if (b < 3) {
+				bass_acc += compressed;
+			}
+		}
+		vf.bass = bass_acc / 3.0f;
+
+		viz_lock.lock();
+		viz_ring[viz_ring_write] = vf;
+		viz_ring_write = (viz_ring_write + 1) % VIZ_RING_SIZE;
+		viz_lock.unlock();
+	}
+}
+
 // short messages (SponsorBlock skips, skipped tracks...) shown above the playing bar; set from any thread
 Mutex notice_lock;
 std::string notice_text;
@@ -1703,14 +1844,132 @@ static void draw_now_playing_top() {
 	}
 	theme_has_track = true;
 
-	constexpr float ART_X = 16;
-	constexpr float ART_Y = 26;
-	constexpr float ART_BOX = 152;
+	u64 now_ms = osGetTime();
+	float dt = (last_wave_ms == 0 || now_ms < last_wave_ms)
+	               ? 0.016f
+	               : std::min(0.1f, (float)(now_ms - last_wave_ms) / 1000.0f);
+	last_wave_ms = now_ms;
+	bool is_actively_playing = vid_play_request && !vid_pausing && !eof_reached && network_decoder.ready;
 
-	// Expressive decorative halo behind album artwork
-	C2D_DrawCircleSolid(ART_X + ART_BOX * 0.5f, ART_Y + ART_BOX * 0.5f, 0, ART_BOX * 0.56f, t.hero_blob);
-	// Rounded surface container frame behind artwork
-	Draw_rounded_rect(ART_X - 2, ART_Y - 2, ART_BOX + 4, ART_BOX + 4, 21.0f, t.surface_container_high);
+	constexpr float FULL_ART_X = 16;
+	constexpr float FULL_ART_Y = 26;
+	constexpr float FULL_ART_BOX = 152;
+
+	float art_x = FULL_ART_X;
+	float art_y = FULL_ART_Y;
+	float art_box = FULL_ART_BOX;
+	float text_x = FULL_ART_X + FULL_ART_BOX + 16;
+
+	if (var_circle_visualizer) {
+		// Beat-synced circular music visualizer around centered album artwork
+		constexpr float CX = 96.0f;
+		constexpr float CY = 104.0f;
+		constexpr float BASE_R = 62.0f;
+		constexpr float MAX_BAR = 23.0f;
+		constexpr int NUM_BARS = VIZ_BANDS * 2; // 36 mirrored radial bars
+		constexpr float PI_F = 3.14159265358979323846f;
+
+		float target_bands[VIZ_BANDS] = {};
+		float target_bass = 0.0f;
+		if (is_actively_playing) {
+			double cur_p = vid_current_pos;
+			VizFrame best;
+			double best_diff = 0.65;
+			bool found = false;
+			viz_lock.lock();
+			for (int i = 0; i < VIZ_RING_SIZE; i++) {
+				if (viz_ring[i].pos >= 0.0) {
+					double d = std::fabs(viz_ring[i].pos - cur_p);
+					if (d < best_diff) {
+						best_diff = d;
+						best = viz_ring[i];
+						found = true;
+					}
+				}
+			}
+			viz_lock.unlock();
+			if (found) {
+				float frame_peak = 0.01f;
+				for (int b = 0; b < VIZ_BANDS; b++) {
+					if (best.bands[b] > frame_peak) {
+						frame_peak = best.bands[b];
+					}
+				}
+				if (frame_peak > viz_agc_peak) {
+					viz_agc_peak += (frame_peak - viz_agc_peak) * std::min(1.0f, dt * 8.0f);
+				} else {
+					viz_agc_peak = std::max(0.22f, viz_agc_peak * (1.0f - dt * 0.35f));
+				}
+				float inv_peak = 1.0f / std::max(0.22f, viz_agc_peak);
+				for (int b = 0; b < VIZ_BANDS; b++) {
+					target_bands[b] = std::min(1.0f, std::max(0.0f, best.bands[b] * inv_peak));
+				}
+				target_bass = std::min(1.0f, std::max(0.0f, best.bass * inv_peak));
+			}
+		}
+
+		float atk = std::min(1.0f, dt * 22.0f);
+		float dec = std::min(1.0f, dt * 6.5f);
+		float max_lvl = 0.0f;
+		for (int b = 0; b < VIZ_BANDS; b++) {
+			float diff = target_bands[b] - viz_smooth[b];
+			viz_smooth[b] += diff * (diff > 0.0f ? atk : dec);
+			if (viz_smooth[b] < 0.002f) {
+				viz_smooth[b] = 0.0f;
+			}
+			if (viz_smooth[b] > max_lvl) {
+				max_lvl = viz_smooth[b];
+			}
+		}
+		float bdiff = target_bass - viz_bass_smooth;
+		viz_bass_smooth += bdiff * (bdiff > 0.0f ? atk : dec);
+		if (viz_bass_smooth < 0.002f) {
+			viz_bass_smooth = 0.0f;
+		}
+		viz_max_level = std::max(max_lvl, viz_bass_smooth);
+
+		// 1. Soft bass-reactive glow behind the ring
+		C2D_DrawCircleSolid(CX, CY, 0, BASE_R + 5.0f + viz_bass_smooth * 14.0f, t.hero_blob);
+
+		// 2. 36 symmetric radial spectrum bars with rounded outer caps
+		for (int i = 0; i < NUM_BARS; i++) {
+			int bi = (i < VIZ_BANDS) ? i : (NUM_BARS - 1 - i);
+			float prev_v = viz_smooth[bi > 0 ? bi - 1 : 0];
+			float cur_v = viz_smooth[bi];
+			float next_v = viz_smooth[bi + 1 < VIZ_BANDS ? bi + 1 : VIZ_BANDS - 1];
+			float val = 0.2f * prev_v + 0.6f * cur_v + 0.2f * next_v;
+
+			float angle = -PI_F * 0.5f + (float)i * (2.0f * PI_F / (float)NUM_BARS);
+			float ca = std::cos(angle);
+			float sa = std::sin(angle);
+			float r0 = BASE_R - 1.0f;
+			float r1 = BASE_R + 3.0f + val * MAX_BAR;
+
+			float frac = (float)bi / (float)(VIZ_BANDS - 1);
+			u32 bar_col = Theme::blend(t.primary, t.tertiary, frac);
+			u32 tip_col = Theme::blend(bar_col, t.on_primary_container, val * 0.25f);
+			float x0 = CX + ca * r0;
+			float y0 = CY + sa * r0;
+			float x1 = CX + ca * r1;
+			float y1 = CY + sa * r1;
+			C2D_DrawLine(x0, y0, bar_col, x1, y1, tip_col, 3.0f, 0);
+			C2D_DrawCircleSolid(x1, y1, 0, 1.5f, tip_col);
+		}
+
+		// 3. Crisp circular frame disc holding the album art concentrically inside the ring
+		C2D_DrawCircleSolid(CX, CY, 0, BASE_R + 1.5f, Theme::with_alpha(t.primary, 0x85));
+		C2D_DrawCircleSolid(CX, CY, 0, BASE_R, t.surface_container_high);
+
+		art_box = 92.0f;
+		art_x = CX - art_box * 0.5f;
+		art_y = CY - art_box * 0.5f;
+		text_x = 190.0f;
+		Draw_rounded_rect(art_x - 2.0f, art_y - 2.0f, art_box + 4.0f, art_box + 4.0f, 14.0f, t.surface_container_highest);
+	} else {
+		viz_max_level = 0.0f;
+		// Visualizer OFF: no circle at all — clean full-size rounded album artwork
+		Draw_rounded_rect(art_x - 2.0f, art_y - 2.0f, art_box + 4.0f, art_box + 4.0f, 21.0f, t.surface_container_high);
+	}
 
 	small_resource_lock.lock();
 	int handle = album_art_handle;
@@ -1727,35 +1986,34 @@ static void draw_now_playing_top() {
 		int w = 0, h = 0;
 		thumbnail_get_dimensions(handle, &w, &h);
 		if (w > 0 && h > 0) {
-			float scale = std::min(ART_BOX / w, ART_BOX / h);
+			float scale = std::min(art_box / w, art_box / h);
 			float dw = w * scale, dh = h * scale;
-			thumbnail_draw(handle, ART_X + (ART_BOX - dw) / 2, ART_Y + (ART_BOX - dh) / 2, dw, dh);
+			thumbnail_draw(handle, art_x + (art_box - dw) / 2, art_y + (art_box - dh) / 2, dw, dh);
 		}
 	}
 
 	// Track metadata typography
-	constexpr float TEXT_X = ART_X + ART_BOX + 16;
-	constexpr float TEXT_W = 400 - TEXT_X - 12;
-	float y = ART_Y + 2;
-	for (auto &line : truncate_str(track.title.empty() ? LOCALIZED(LOADING) : track.title, TEXT_W, 3, 0.65, 0.65)) {
-		Draw(line, TEXT_X, y, 0.65, 0.65, t.on_surface);
+	float text_w = 400.0f - text_x - 12.0f;
+	float y = FULL_ART_Y + 2;
+	for (auto &line : truncate_str(track.title.empty() ? LOCALIZED(LOADING) : track.title, text_w, 3, 0.65, 0.65)) {
+		Draw(line, text_x, y, 0.65, 0.65, t.on_surface);
 		y += 19;
 	}
 	y += 4;
-	for (auto &line : truncate_str(track.artist, TEXT_W, 2, 0.5, 0.5)) {
-		Draw(line, TEXT_X, y, 0.5, 0.5, t.on_surface_variant);
+	for (auto &line : truncate_str(track.artist, text_w, 2, 0.5, 0.5)) {
+		Draw(line, text_x, y, 0.5, 0.5, t.on_surface_variant);
 		y += 15;
 	}
 	if (!track.album.empty()) {
-		for (auto &line : truncate_str(track.album, TEXT_W, 1, 0.43, 0.43)) {
-			Draw(line, TEXT_X, y, 0.43, 0.43, t.outline);
+		for (auto &line : truncate_str(track.album, text_w, 1, 0.43, 0.43)) {
+			Draw(line, text_x, y, 0.43, 0.43, t.outline);
 			y += 14;
 		}
 	}
 
 	// Expressive tonal status & mode pills
-	float pill_x = TEXT_X;
-	float pill_y = ART_Y + ART_BOX - 18;
+	float pill_x = text_x;
+	float pill_y = FULL_ART_Y + FULL_ART_BOX - 18;
 	auto draw_chip = [&](const std::string &label, u32 bg, u32 fg) {
 		float cw = Draw_get_width(label, 0.40f) + 12.0f;
 		if (pill_x + cw > 392.0f) {
@@ -1782,21 +2040,14 @@ static void draw_now_playing_top() {
 	}
 
 	// Material 3 Expressive wavy progress scrubber (continuously animated while playing, flat when paused)
-	constexpr float BAR_X0 = ART_X;
-	constexpr float BAR_X1 = 400 - ART_X;
-	constexpr float BAR_Y = ART_Y + ART_BOX + 14;
+	constexpr float BAR_X0 = FULL_ART_X;
+	constexpr float BAR_X1 = 400 - FULL_ART_X;
+	constexpr float BAR_Y = FULL_ART_Y + FULL_ART_BOX + 14;
 	double top_pos = scrubber_grabbed ? scrubber_grab_pos : (Bar::bar_grabbed ? Bar::last_grab_timestamp : vid_current_pos);
 	double progress =
 	    network_decoder.ready && vid_duration > 0 ? network_decoder.get_bar_pos_from_timestamp(top_pos) : 0;
 	progress = std::max(0.0, std::min(1.0, progress));
 
-	u64 now_ms = osGetTime();
-	float dt = (last_wave_ms == 0 || now_ms < last_wave_ms)
-	               ? 0.016f
-	               : std::min(0.1f, (float)(now_ms - last_wave_ms) / 1000.0f);
-	last_wave_ms = now_ms;
-
-	bool is_actively_playing = vid_play_request && !vid_pausing && !eof_reached && network_decoder.ready;
 	float target_amp = is_actively_playing ? 1.0f : 0.0f;
 	float amp_step = dt * 6.0f; // smooth ~165ms transition between wavy and flat
 	if (wave_amp_scale < target_amp) {
@@ -1838,7 +2089,7 @@ bool video_needs_animation_refresh() {
 		return false;
 	}
 	bool is_actively_playing = vid_play_request && !vid_pausing && !eof_reached && network_decoder.ready;
-	if (is_actively_playing || wave_amp_scale > 0.01f) {
+	if (is_actively_playing || wave_amp_scale > 0.01f || (var_circle_visualizer && viz_max_level > 0.01f)) {
 		return true;
 	}
 	float target_fab_r = (vid_play_request && !vid_pausing && !eof_reached) ? 15.0f : 26.0f;
@@ -1880,6 +2131,7 @@ static void decode_thread(void *arg) {
 			eof_reached = false;
 			vid_pausing = false;
 			vid_play_request = true;
+			viz_reset();
 
 			network_waiting_status = "Reading Stream";
 			small_resource_lock.lock();
@@ -1935,6 +2187,7 @@ static void decode_thread(void *arg) {
 				if (vid_seek_request && !vid_change_video_request) {
 					network_waiting_status = "Seeking";
 					Util_speaker_clear_buffer(0);
+					viz_reset();
 					network_decoder_critical_lock.lock();
 					vid_current_pos = vid_seek_pos;
 					while (vid_seek_request && !vid_change_video_request && vid_play_request) {
@@ -2059,6 +2312,9 @@ static void decode_thread(void *arg) {
 									}
 								}
 							}
+						}
+						if (var_circle_visualizer && audio && audio_size >= 2 && ch > 0 && vid_sample_rate > 0) {
+							viz_push_pcm(reinterpret_cast<const int16_t *>(audio), audio_size / 2, ch, vid_sample_rate, pos);
 						}
 						while (true) {
 							result = Util_speaker_add_buffer(0, ch, audio, audio_size, pos);

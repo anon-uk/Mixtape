@@ -6,6 +6,7 @@ bool var_allow_send_app_info = false;
 bool var_hide_pointer = false;
 bool var_night_mode = true;
 bool var_dynamic_theme = true;
+bool var_circle_visualizer = true;
 bool var_disable_pull_to_refresh = false;
 bool var_eco_mode = true;
 bool var_debug_mode = false;

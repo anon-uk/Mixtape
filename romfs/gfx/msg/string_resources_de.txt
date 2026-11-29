@@ -177,3 +177,7 @@ und am Ende sanft aus bei
 Playlist- und Queue-Wiedergabe.</INFO_TRACK_FADE>
 <ETA_LEFT>übrig</ETA_LEFT>
 <ESTIMATING_ETA>Berechne...</ESTIMATING_ETA>
+<CIRCLE_VISUALIZER>Kreis-Visualizer</CIRCLE_VISUALIZER>
+<INFO_CIRCLE_VISUALIZER>Zeigt einen audiogesteuerten
+Kreis-Visualizer um das Albumcover
+auf dem oberen Bildschirm.</INFO_CIRCLE_VISUALIZER>

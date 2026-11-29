@@ -177,3 +177,7 @@ et à la fin des titres pendant la
 lecture de playlists.</INFO_TRACK_FADE>
 <ETA_LEFT>restant</ETA_LEFT>
 <ESTIMATING_ETA>Estimation...</ESTIMATING_ETA>
+<CIRCLE_VISUALIZER>Visualiseur circulaire</CIRCLE_VISUALIZER>
+<INFO_CIRCLE_VISUALIZER>Affiche un visualiseur musical
+circulaire autour de la pochette
+sur l'écran supérieur.</INFO_CIRCLE_VISUALIZER>
