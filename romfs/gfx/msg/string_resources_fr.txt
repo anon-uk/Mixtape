@@ -171,3 +171,7 @@
 <SYNCING>Synchronisation...</SYNCING>
 <SYNCED>Synchronisé</SYNCED>
 <UP_TO_DATE>À jour</UP_TO_DATE>
+<TRACK_FADE>Fondu entrée / sortie</TRACK_FADE>
+<INFO_TRACK_FADE>Applique un fondu doux au début
+et à la fin des titres pendant la
+lecture de playlists.</INFO_TRACK_FADE>

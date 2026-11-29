@@ -167,3 +167,7 @@
 <SYNCING>Sincronizando...</SYNCING>
 <SYNCED>Sincronizado</SYNCED>
 <UP_TO_DATE>Atualizado</UP_TO_DATE>
+<TRACK_FADE>Fade entrada e saída</TRACK_FADE>
+<INFO_TRACK_FADE>Suaviza o início e o fim de cada
+música ao reproduzir playlists
+e filas.</INFO_TRACK_FADE>

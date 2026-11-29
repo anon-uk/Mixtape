@@ -171,3 +171,7 @@
 <SYNCING>Synchronisiere...</SYNCING>
 <SYNCED>Synchronisiert</SYNCED>
 <UP_TO_DATE>Aktuell</UP_TO_DATE>
+<TRACK_FADE>Ein- & Ausblenden</TRACK_FADE>
+<INFO_TRACK_FADE>Blendet Songs am Anfang sanft ein
+und am Ende sanft aus bei
+Playlist- und Queue-Wiedergabe.</INFO_TRACK_FADE>

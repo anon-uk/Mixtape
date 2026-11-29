@@ -167,3 +167,7 @@
 <SYNCING>Sincronizzazione...</SYNCING>
 <SYNCED>Sincronizzato</SYNCED>
 <UP_TO_DATE>Aggiornato</UP_TO_DATE>
+<TRACK_FADE>Dissolvenza brani</TRACK_FADE>
+<INFO_TRACK_FADE>Sfuma dolcemente inizio e fine
+di ogni brano durante la
+riproduzione di playlist.</INFO_TRACK_FADE>

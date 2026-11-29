@@ -1942,6 +1942,37 @@ static void decode_thread(void *arg) {
 					u8 *audio = NULL;
 					result = network_decoder.decode_audio(&audio_size, &audio, &pos);
 					if (result.code == 0) {
+						// Smooth cosine S-curve fade-in & fade-out when enabled in Settings > Playback
+						int fade_setting = var_track_fade_seconds;
+						if (fade_setting > 0 && !playing_video_info.is_livestream && audio && audio_size >= 2 &&
+						    ch > 0 && vid_sample_rate > 0 && vid_duration > 2.0) {
+							double fade_sec = std::min((double)fade_setting, vid_duration * 0.4);
+							int nframes = audio_size / 2;
+							double buf_end = pos + (double)nframes / (double)vid_sample_rate;
+							if (pos < fade_sec || buf_end > vid_duration - fade_sec) {
+								int16_t *pcm = reinterpret_cast<int16_t *>(audio);
+								constexpr double PI_D = 3.14159265358979323846;
+								for (int f = 0; f < nframes; f++) {
+									double t = pos + (double)f / (double)vid_sample_rate;
+									double gain = 1.0;
+									if (t < fade_sec) {
+										double u = std::max(0.0, std::min(1.0, t / fade_sec));
+										gain = std::min(gain, 0.5 * (1.0 - std::cos(PI_D * u)));
+									}
+									if (t > vid_duration - fade_sec) {
+										double u = std::max(0.0, std::min(1.0, (vid_duration - t) / fade_sec));
+										gain = std::min(gain, 0.5 * (1.0 - std::cos(PI_D * u)));
+									}
+									if (gain < 0.9999) {
+										for (int c = 0; c < ch; c++) {
+											int idx = f * ch + c;
+											double scaled = std::round((double)pcm[idx] * gain);
+											pcm[idx] = (int16_t)std::max(-32768.0, std::min(32767.0, scaled));
+										}
+									}
+								}
+							}
+						}
 						while (true) {
 							result = Util_speaker_add_buffer(0, ch, audio, audio_size, pos);
 							if (result.code == 0 || !vid_play_request || vid_seek_request ||

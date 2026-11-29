@@ -167,3 +167,7 @@
 <SYNCING>同期中...</SYNCING>
 <SYNCED>同期しました</SYNCED>
 <UP_TO_DATE>最新です</UP_TO_DATE>
+<TRACK_FADE>フェードイン・アウト</TRACK_FADE>
+<INFO_TRACK_FADE>プレイリストやキュー再生時に
+曲の開始と終了を滑らかに
+フェードします。</INFO_TRACK_FADE>

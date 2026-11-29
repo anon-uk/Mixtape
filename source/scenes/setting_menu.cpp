@@ -641,6 +641,25 @@ void Sem_init(void) {
 							}
 						}),
 
+					// Playlist / Track fade in & out
+					(new SelectorView(0, 0, 320, 38, false))
+						->set_texts({
+							(std::function<std::string ()>) []() { return LOCALIZED(OFF); },
+							(std::function<std::string ()>) []() { return "2s"; },
+							(std::function<std::string ()>) []() { return "4s"; },
+							(std::function<std::string ()>) []() { return "6s"; }
+						}, var_track_fade_seconds >= 6 ? 3 : var_track_fade_seconds >= 4 ? 2 : var_track_fade_seconds > 0 ? 1 : 0)
+						->set_title([](const SelectorView &) { return LOCALIZED(TRACK_FADE); })
+						->set_info([](const SelectorView &) { return LOCALIZED(INFO_TRACK_FADE); })
+						->set_popup_height(60)
+						->set_on_change([](const SelectorView &view) {
+							static const int FADE_VALS[4] = {0, 2, 4, 6};
+							int new_fade = FADE_VALS[std::max(0, std::min(3, view.selected_button))];
+							if (var_track_fade_seconds != new_fade) {
+								var_track_fade_seconds = new_fade;
+								misc_tasks_request(TASK_SAVE_SETTINGS);
+							}
+						}),
 					// Forward buffer ratio
 					(new BarView(0, 0, 320, 40))
 						->set_values_sync(0.1, 1.0, &var_forward_buffer_ratio)

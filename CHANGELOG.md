@@ -1,5 +1,9 @@
 # Changelog
 
+## v1.0.3
+
+- **Track Fade In & Out**: added a **Track fade in & out** (`Off` / `2s` / `4s` / `6s`) setting under **Settings → Playback** that applies a click-free cosine S-curve fade-in at the start and fade-out at the end of tracks during playlist and queue playback
+
 ## v1.0.2
 
 - **Redesigned top status bar**: replaced legacy bitmap icons (battery, charging, Eco, Wi-Fi) with crisp, right-aligned Material 3 Expressive vector indicators dynamically tinted to the current cover-art palette in both Light and Dark mode (vector battery gauge + percentage, ascending Wi-Fi signal bars / tonal `Offline` pill, and tonal `ECO` pill)

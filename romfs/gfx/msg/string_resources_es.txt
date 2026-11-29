@@ -167,3 +167,7 @@
 <SYNCING>Sincronizando...</SYNCING>
 <SYNCED>Sincronizado</SYNCED>
 <UP_TO_DATE>Actualizado</UP_TO_DATE>
+<TRACK_FADE>Fundido entrada/salida</TRACK_FADE>
+<INFO_TRACK_FADE>Aplica un fundido suave al inicio
+y al final de cada canción en
+playlists y cola.</INFO_TRACK_FADE>

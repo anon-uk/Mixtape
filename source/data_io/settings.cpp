@@ -64,6 +64,7 @@ void load_settings() {
 	var_dynamic_theme = load_int("dynamic_theme", 1);
 	var_disable_pull_to_refresh = load_int("disable_pull_to_refresh", 0);
 	var_autoplay_level = std::min(2, std::max(0, load_int("autoplay_level", 2)));
+	var_track_fade_seconds = std::min(10, std::max(0, load_int("track_fade_seconds", 0)));
 	var_forward_buffer_ratio = std::max(0.1, std::min(1.0, load_double("forward_buffer_ratio", 0.8)));
 	var_history_enabled = load_int("history_enabled", 1);
 	var_player_response = load_int("player_client", 2); // visionOS : the only client serving full streams without a PO token (2026-10)
@@ -107,6 +108,7 @@ void save_settings() {
 	add_int("dynamic_theme", var_dynamic_theme);
 	add_int("disable_pull_to_refresh", var_disable_pull_to_refresh);
 	add_int("autoplay_level", var_autoplay_level);
+	add_int("track_fade_seconds", var_track_fade_seconds);
 	add_double("forward_buffer_ratio", var_forward_buffer_ratio);
 	add_int("history_enabled", var_history_enabled);
 	add_int("player_client", var_player_response);

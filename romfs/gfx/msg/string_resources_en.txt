@@ -167,3 +167,7 @@
 <SYNCING>Syncing...</SYNCING>
 <SYNCED>Synced</SYNCED>
 <UP_TO_DATE>Up to date</UP_TO_DATE>
+<TRACK_FADE>Track fade in & out</TRACK_FADE>
+<INFO_TRACK_FADE>Smoothly fades songs in at the
+start and out at the end during
+playlist and queue playback.</INFO_TRACK_FADE>
