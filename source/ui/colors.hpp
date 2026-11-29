@@ -1,0 +1,40 @@
+#pragma once
+#include "ui/theme.hpp"
+
+// abgr8888 color
+// COLOR_GRAY(0xFF) = WHITE, COLOR_GRAY(0x00) = BLACK
+#define COLOR_GRAY(x) (0xFF000000 | (x) << 16 | (x) << 8 | (x))
+
+#define DEF_DRAW_RED 0xFF0000FF
+#define DEF_DRAW_GREEN 0xFF00FF00
+#define DEF_DRAW_BLUE 0xFFFF0000
+#define DEF_DRAW_BLACK 0xFF000000
+#define DEF_DRAW_WHITE 0xFFFFFFFF
+#define DEF_DRAW_AQUA 0xFFFFFF00
+#define DEF_DRAW_YELLOW 0xFF00C5FF
+#define DEF_DRAW_LIGHT_GRAY 0xFFAAAAAA
+#define DEF_DRAW_GRAY 0xFF777777
+#define DEF_DRAW_DARK_GRAY 0xFF333333
+#define DEF_DRAW_WEAK_RED 0x500000FF
+#define DEF_DRAW_WEAK_ORANGE 0x500078FF
+#define DEF_DRAW_WEAK_GREEN 0x5000FF00
+#define DEF_DRAW_WEAK_BLUE 0x50FF0000
+#define DEF_DRAW_WEAK_BLACK 0x50000000
+#define DEF_DRAW_WEAK_WHITE 0x50FFFFFF
+#define DEF_DRAW_WEAK_AQUA 0x50FFFF00
+#define DEF_DRAW_WEAK_YELLOW 0x5000C5FF
+#define DEF_DRAW_NO_COLOR 0x0
+
+#define COLOR_LIGHT_BLUE (Theme::current().primary_container)
+#define COLOR_LIGHT_GREEN (Theme::current().tertiary_container)
+#define COLOR_LINK (Theme::current().primary)
+
+// Dynamic Material 3 Expressive semantic mappings
+#define DEFAULT_TEXT_COLOR (Theme::current().on_surface)
+#define LIGHT0_TEXT_COLOR (Theme::current().on_surface_variant)
+#define LIGHT1_TEXT_COLOR (Theme::current().on_surface_variant)
+#define DEFAULT_BACK_COLOR (Theme::current().surface)
+#define LIGHT0_BACK_COLOR (Theme::current().surface_container_low)
+#define LIGHT1_BACK_COLOR (Theme::current().surface_container)
+#define LIGHT2_BACK_COLOR (Theme::current().surface_container_high)
+#define LIGHT3_BACK_COLOR (Theme::current().primary)
