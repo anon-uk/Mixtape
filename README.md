@@ -45,8 +45,18 @@ Mixtape is based on [3DTube Music](https://github.com/NanoBunTV/3DTube-Music) by
 
 ## Installing
 
-- **.3dsx**: Copy `Mixtape.3dsx` to `sd:/3ds/` and launch from the Homebrew Launcher.
-- **.cia**: Copy `Mixtape.cia` (or `Mixtape_dev.cia`) to your SD card and install with [FBI](https://github.com/lifehackerhansol/FBI).
+### FBI Remote Install (QR Code)
+
+Open **FBI** on your 3DS → **Remote Install** → **Scan QR Code** to download and install the latest `Mixtape.cia` directly:
+
+<img src="images/qr_cia.png" alt="FBI Remote Install QR code for latest Mixtape.cia" width="220">
+
+<sub>Encodes <code>https://github.com/anon-uk/Mixtape/releases/latest/download/Mixtape.cia</code></sub>
+
+### Manual Install
+
+- **.3dsx**: Download `Mixtape.3dsx` from [Releases](https://github.com/anon-uk/Mixtape/releases/latest), copy it to `sd:/3ds/`, and launch from the Homebrew Launcher.
+- **.cia**: Download `Mixtape.cia` from [Releases](https://github.com/anon-uk/Mixtape/releases/latest), copy it to your SD card, and install with [FBI](https://github.com/lifehackerhansol/FBI).
 
 Mixtape uses its own CIA Unique ID (`0xBEA95`) and SD folder (`/3ds/Mixtape/`), so it can be installed alongside 3DTube Music without conflicts.
 

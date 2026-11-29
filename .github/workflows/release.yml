@@ -32,10 +32,21 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG_NAME: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
         run: |
+          cat CHANGELOG.md > release_notes.md
+          cat <<EOF >> release_notes.md
+
+          ---
+
+          ### FBI Remote Install (QR Code)
+          Open **FBI** → **Remote Install** → **Scan QR Code**:
+
+          <img src="https://raw.githubusercontent.com/${{ github.repository }}/$TAG_NAME/images/qr_cia.png" alt="Mixtape FBI QR Code" width="220">
+          EOF
           if gh release view "$TAG_NAME" >/dev/null 2>&1; then
             gh release upload "$TAG_NAME" Mixtape.3dsx Mixtape.cia --clobber
+            gh release edit "$TAG_NAME" --notes-file release_notes.md
           else
             gh release create "$TAG_NAME" Mixtape.3dsx Mixtape.cia \
               --title "Mixtape $TAG_NAME" \
-              --notes-file CHANGELOG.md
+              --notes-file release_notes.md
           fi
