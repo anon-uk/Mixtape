@@ -1,5 +1,9 @@
 # Changelog
 
+## v1.0.4
+
+- **Improved Now Playing layout & scrubber**: moved the interactive Material 3 Expressive wavy scrubber directly underneath the Prev / Play-Pause / Next buttons with live timestamps and a generous touch grab area, removed the redundant cramped bottom mini bar on the Now Playing screen, and gave the bottom navigation bar + floating menu FAB clean spacing
+
 ## v1.0.3
 
 - **Track Fade In & Out**: added a **Track fade in & out** (`Off` / `2s` / `4s` / `6s`) setting under **Settings → Playback** that applies a click-free cosine S-curve fade-in at the start and fade-out at the end of tracks during playlist and queue playback

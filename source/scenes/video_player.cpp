@@ -22,7 +22,7 @@
 
 #define TAB_SELECTOR_HEIGHT 22
 #define EQUALIZER_POPUP_WIDTH 280
-#define EQUALIZER_POPUP_HEIGHT (240 - VIDEO_PLAYING_BAR_HEIGHT)
+#define EQUALIZER_POPUP_HEIGHT 240
 
 #define MAX_THUMBNAIL_LOAD_REQUEST 12
 #define MAX_RETRY_CNT 2           // 3 trials as a total
@@ -59,7 +59,7 @@ std::string vid_audio_format = "n/a";
 std::string cur_playing_url = "";
 Thread vid_decode_thread, vid_position_thread;
 
-constexpr int CONTENT_Y_HIGH = 240 - TAB_SELECTOR_HEIGHT - VIDEO_PLAYING_BAR_HEIGHT;
+constexpr int CONTENT_Y_HIGH = 240 - TAB_SELECTOR_HEIGHT;
 
 Thread stream_downloader_thread;
 NetworkStreamDownloader stream_downloader;
@@ -337,10 +337,10 @@ TextView *make_button(std::function<std::string()> text, double width, double he
 }
 
 // transport buttons : previous, morphing play/pause FAB, next
-constexpr int TRANSPORT_HEIGHT = 64;
+constexpr int TRANSPORT_HEIGHT = 58;
 constexpr float TRANSPORT_X[3] = {80, 160, 240};
-constexpr float PLAY_HALF = 26;
-constexpr float SIDE_RADIUS = 20;
+constexpr float PLAY_HALF = 25;
+constexpr float SIDE_RADIUS = 19;
 int transport_pressed = -1;
 
 void draw_prev_icon(float cx, float cy, u32 color) {
@@ -428,11 +428,72 @@ CustomView *make_transport_view() {
 	    });
 }
 
+// Interactive Material 3 Expressive scrubber positioned directly below Prev / Play-Pause / Next
+constexpr int SCRUBBER_HEIGHT = 36;
+constexpr float SCRUBBER_X0 = 16.0f;
+constexpr float SCRUBBER_X1 = 304.0f;
+bool scrubber_grabbed = false;
+double scrubber_grab_pos = 0.0;
+int scrubber_last_touch_x = -1;
+
+CustomView *make_scrubber_view() {
+	return (new CustomView(0, 0, 320, SCRUBBER_HEIGHT))
+	    ->set_draw([](const CustomView &view) {
+		    const auto &t = Theme::current();
+		    double display_pos = scrubber_grabbed ? scrubber_grab_pos : vid_current_pos;
+		    double progress =
+		        network_decoder.ready && vid_duration > 0 ? network_decoder.get_bar_pos_from_timestamp(display_pos) : 0.0;
+		    progress = std::max(0.0, std::min(1.0, progress));
+
+		    float bar_y = (float)view.y0 + 9.0f;
+		    bool wavy = !scrubber_grabbed && wave_amp_scale > 0.01f;
+		    Draw_expressive_progress_bar(SCRUBBER_X0, bar_y, SCRUBBER_X1 - SCRUBBER_X0, 4.5f, (float)progress, t.primary,
+		                                 t.surface_container_highest, t.primary, wavy, wave_phase, scrubber_grabbed,
+		                                 wave_amp_scale);
+
+		    Draw(Util_convert_seconds_to_time(display_pos), SCRUBBER_X0, bar_y + 10.0f, 0.42f, 0.42f,
+		         scrubber_grabbed ? t.primary : t.on_surface_variant);
+		    Draw_right(Util_convert_seconds_to_time(vid_duration), SCRUBBER_X1, bar_y + 10.0f, 0.42f, 0.42f,
+		               t.on_surface_variant);
+	    })
+	    ->set_update([](CustomView &view, Hid_info key) {
+		    float bar_y = (float)view.y0 + 11.0f;
+		    if (!scrubber_grabbed && network_decoder.ready && key.p_touch && key.touch_x >= SCRUBBER_X0 - 8 &&
+		        key.touch_x <= SCRUBBER_X1 + 8 && key.touch_y >= bar_y - 12 && key.touch_y <= bar_y + 16) {
+			    scrubber_grabbed = true;
+			    var_need_refresh = true;
+		    }
+		    if (scrubber_grabbed) {
+			    int tx = (key.touch_x != -1) ? key.touch_x : scrubber_last_touch_x;
+			    double ratio = std::max(0.0, std::min(1.0, (double)(tx - SCRUBBER_X0) / (double)(SCRUBBER_X1 - SCRUBBER_X0)));
+			    scrubber_grab_pos = network_decoder.get_timestamp_from_bar_pos(ratio);
+			    var_need_refresh = true;
+		    }
+		    if (scrubber_grabbed && key.touch_x == -1) {
+			    if (network_decoder.ready) {
+				    send_seek_request(scrubber_grab_pos);
+			    }
+			    scrubber_grabbed = false;
+			    var_need_refresh = true;
+		    }
+		    small_resource_lock.lock();
+		    if (!vid_pausing_seek && scrubber_grabbed && !vid_pausing) {
+			    Util_speaker_pause(0);
+		    }
+		    if (vid_pausing_seek && !scrubber_grabbed && !vid_pausing) {
+			    Util_speaker_resume(0);
+		    }
+		    vid_pausing_seek = scrubber_grabbed;
+		    small_resource_lock.unlock();
+		    scrubber_last_touch_x = key.touch_x;
+	    });
+}
+
 void open_playlist_popup();
 void on_like_pressed();
 
 // title + artist, with "add to playlist" (left) and like (right) tonal circular icon buttons
-constexpr int TITLE_ROW_HEIGHT = 40;
+constexpr int TITLE_ROW_HEIGHT = 38;
 constexpr int TITLE_ICON_WIDTH = 40;
 int title_icon_pressed = -1; // 0 : add to playlist, 1 : like
 
@@ -743,12 +804,14 @@ void VideoPlayer_init(void) {
 
 	vid_thread_run = true;
 
-	// controls tab
+	// controls tab : Title -> Prev/Play/Next -> Scrubber -> Shuffle/Repeat/Download -> Radio/Reload
 	controls_tab_view =
 	    (new VerticalListView(0, 0, 320))
 	        ->set_views(
-	            {make_title_view(),
+	            {new EmptyView(0, 0, 320, 2),
+	             make_title_view(),
 	             make_transport_view(),
+	             make_scrubber_view(),
 	             new EmptyView(0, 0, 320, 4),
 	             (new HorizontalListView(0, 0, 26))
 	                 ->set_views({new EmptyView(0, 0, 8, 26),
@@ -806,16 +869,16 @@ void VideoPlayer_init(void) {
 	                                  true)}),
 	             new EmptyView(0, 0, 320, 8),
 	             (new HorizontalListView(0, 0, 26))
-	                 ->set_views({new EmptyView(0, 0, 10, 26),
-	                              make_button([]() { return LOCALIZED(START_RADIO); }, 145, 26, nullptr,
+	                 ->set_views({new EmptyView(0, 0, 8, 26),
+	                              make_button([]() { return LOCALIZED(START_RADIO); }, 132, 26, nullptr,
 	                                          []() {
 		                                          if (MusicQueue::has_current() && !is_async_task_running(load_radio)) {
 			                                          queue_async_task(load_radio, (void *)0);
 			                                          music_player_show_notice(LOCALIZED(LOADING));
 		                                          }
 	                                          }),
-	                              new EmptyView(0, 0, 10, 26),
-	                              make_button([]() { return LOCALIZED(RELOAD); }, 145, 26, nullptr,
+	                              new EmptyView(0, 0, 8, 26),
+	                              make_button([]() { return LOCALIZED(RELOAD); }, 132, 26, nullptr,
 	                                          []() {
 		                                          small_resource_lock.lock();
 		                                          if (!is_async_task_running(load_video_page)) {
@@ -935,7 +998,7 @@ void VideoPlayer_init(void) {
 	             })});
 
 	// equalizer popup
-	equalizer_popup_view = (new OverlayView(0, 0, 320, 240 - VIDEO_PLAYING_BAR_HEIGHT));
+	equalizer_popup_view = (new OverlayView(0, 0, 320, 240));
 	std::vector<View *> equalizer_views;
 	constexpr int equalizer_hz_list[18] = {65,   92,   131,  185,  262,  370,  523,   740,   1047,
 	                                       1480, 2093, 2960, 4186, 5920, 8372, 11840, 16744, 20000};
@@ -986,7 +1049,7 @@ void VideoPlayer_init(void) {
 	equalizer_popup_view->set_is_visible(false);
 
 	// "add to playlist" popup
-	playlist_popup_view = (new OverlayView(0, 0, 320, 240 - VIDEO_PLAYING_BAR_HEIGHT));
+	playlist_popup_view = (new OverlayView(0, 0, 320, 240));
 	playlist_options_view = new ScrollView(0, 0, EQUALIZER_POPUP_WIDTH, EQUALIZER_POPUP_HEIGHT - 60);
 	playlist_options_view->set_get_background_color([](const View &) { return DEFAULT_BACK_COLOR; });
 	auto popup_button = [](std::function<std::string()> text, std::function<void()> on_press) {
@@ -1016,7 +1079,7 @@ void VideoPlayer_init(void) {
 	playlist_popup_view->set_is_visible(false);
 	playlist_options_view_version = -1;
 
-	main_view = (new TabView(0, 0, 320, 240 - VIDEO_PLAYING_BAR_HEIGHT))
+	main_view = (new TabView(0, 0, 320, 240))
 	                ->set_stretch_subview(true)
 	                ->set_tab_font_size(0.4)
 	                ->set_views({controls_tab_view, lyrics_tab_view, queue_tab_view, audio_tab_view}, TAB_CONTROLS)
@@ -1084,7 +1147,18 @@ void VideoPlayer_exit(void) {
 	logger.info(DEF_SAPP0_EXIT_STR, "Exited.");
 }
 
-void VideoPlayer_suspend(void) { vid_thread_suspend = true; }
+void VideoPlayer_suspend(void) {
+	vid_thread_suspend = true;
+	if (scrubber_grabbed) {
+		scrubber_grabbed = false;
+		small_resource_lock.lock();
+		if (vid_pausing_seek && !vid_pausing) {
+			Util_speaker_resume(0);
+		}
+		vid_pausing_seek = false;
+		small_resource_lock.unlock();
+	}
+}
 
 void VideoPlayer_resume(std::string arg) {
 	if (arg != "") { // play a single YouTube link
@@ -1468,6 +1542,23 @@ constexpr int MAXIMIZE_ICON_WIDTH = 28;
 constexpr int TIME_STR_RIGHT_MARGIN = 2;
 constexpr int TIME_STR_LEFT_MARGIN = 3;
 
+void draw_notice(float bottom_y) {
+	const auto &t = Theme::current();
+	notice_lock.lock();
+	bool show_notice = osGetTime() < notice_until;
+	std::string text = notice_text;
+	notice_lock.unlock();
+	if (show_notice) {
+		constexpr float NOTICE_HEIGHT = 16.0f;
+		float notice_w = std::min<float>(308.0f, Draw_get_width(text, SMALL_FONT_SIZE) + 14.0f);
+		float nx = 320.0f - notice_w - 6.0f;
+		float ny = bottom_y - NOTICE_HEIGHT - 4.0f;
+		Draw_pill(nx, ny, notice_w, NOTICE_HEIGHT, t.inverse_surface);
+		Draw(text, nx + 7.0f, ny + 1.0f, SMALL_FONT_SIZE, SMALL_FONT_SIZE, t.inverse_on_surface);
+		var_need_refresh = true; // keep redrawing so the notice disappears on time
+	}
+}
+
 void draw() {
 	const auto &t = Theme::current();
 	float y_l = 240 - VIDEO_PLAYING_BAR_HEIGHT;
@@ -1526,19 +1617,7 @@ void draw() {
 	}
 
 	// Material 3 floating inverse-surface pill snackbar notice
-	notice_lock.lock();
-	bool show_notice = osGetTime() < notice_until;
-	std::string text = notice_text;
-	notice_lock.unlock();
-	if (show_notice) {
-		constexpr float NOTICE_HEIGHT = 16.0f;
-		float notice_w = std::min<float>(308.0f, Draw_get_width(text, SMALL_FONT_SIZE) + 14.0f);
-		float nx = 320.0f - notice_w - 6.0f;
-		float ny = y_l - NOTICE_HEIGHT - 4.0f;
-		Draw_pill(nx, ny, notice_w, NOTICE_HEIGHT, t.inverse_surface);
-		Draw(text, nx + 7.0f, ny + 1.0f, SMALL_FONT_SIZE, SMALL_FONT_SIZE, t.inverse_on_surface);
-		var_need_refresh = true; // keep redrawing so the notice disappears on time
-	}
+	draw_notice(y_l);
 }
 
 void update(Hid_info key) {
@@ -1699,8 +1778,9 @@ static void draw_now_playing_top() {
 	constexpr float BAR_X0 = ART_X;
 	constexpr float BAR_X1 = 400 - ART_X;
 	constexpr float BAR_Y = ART_Y + ART_BOX + 14;
+	double top_pos = scrubber_grabbed ? scrubber_grab_pos : (Bar::bar_grabbed ? Bar::last_grab_timestamp : vid_current_pos);
 	double progress =
-	    network_decoder.ready && vid_duration > 0 ? network_decoder.get_bar_pos_from_timestamp(vid_current_pos) : 0;
+	    network_decoder.ready && vid_duration > 0 ? network_decoder.get_bar_pos_from_timestamp(top_pos) : 0;
 	progress = std::max(0.0, std::min(1.0, progress));
 
 	u64 now_ms = osGetTime();
@@ -1724,10 +1804,10 @@ static void draw_now_playing_top() {
 		}
 	}
 	Draw_expressive_progress_bar(BAR_X0, BAR_Y, BAR_X1 - BAR_X0, 4.5f, (float)progress, t.primary,
-	                             t.surface_container_highest, t.primary, wave_amp_scale > 0.01f, wave_phase, false,
-	                             wave_amp_scale);
+	                             t.surface_container_highest, t.primary, !scrubber_grabbed && wave_amp_scale > 0.01f,
+	                             wave_phase, scrubber_grabbed, wave_amp_scale);
 
-	Draw(Util_convert_seconds_to_time(vid_current_pos), BAR_X0, BAR_Y + 9, 0.42f, 0.42f, t.on_surface_variant);
+	Draw(Util_convert_seconds_to_time(top_pos), BAR_X0, BAR_Y + 9, 0.42f, 0.42f, t.on_surface_variant);
 	Draw_right(Util_convert_seconds_to_time(vid_duration), BAR_X1, BAR_Y + 9, 0.42f, 0.42f, t.on_surface_variant);
 
 	MusicTrack next = MusicQueue::peek_next();
@@ -2067,8 +2147,8 @@ void VideoPlayer_draw(void) {
 		Draw_screen_ready(2, DEFAULT_BACK_COLOR);
 
 		main_view->draw();
-		video_draw_playing_bar();
-		draw_overlay_menu(240 - VIDEO_PLAYING_BAR_HEIGHT - TAB_SELECTOR_HEIGHT - OVERLAY_MENU_ICON_SIZE);
+		Bar::draw_notice(240 - TAB_SELECTOR_HEIGHT);
+		draw_overlay_menu(240 - TAB_SELECTOR_HEIGHT - OVERLAY_MENU_ICON_SIZE);
 		equalizer_popup_view->draw();
 		playlist_popup_view->draw();
 
@@ -2147,8 +2227,6 @@ void VideoPlayer_draw(void) {
 				music_player_play_queue();
 			}
 		}
-
-		video_update_playing_bar(key);
 
 		if (key.p_a) {
 			toggle_pause();
