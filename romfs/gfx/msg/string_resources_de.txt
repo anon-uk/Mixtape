@@ -1,4 +1,4 @@
-﻿<ON>An</ON>
+<ON>An</ON>
 <OFF>Aus</OFF>
 <ENABLED>Angeschaltet</ENABLED>
 <DISABLED>Ausgeschaltet</DISABLED>
@@ -175,3 +175,5 @@
 <INFO_TRACK_FADE>Blendet Songs am Anfang sanft ein
 und am Ende sanft aus bei
 Playlist- und Queue-Wiedergabe.</INFO_TRACK_FADE>
+<ETA_LEFT>übrig</ETA_LEFT>
+<ESTIMATING_ETA>Berechne...</ESTIMATING_ETA>

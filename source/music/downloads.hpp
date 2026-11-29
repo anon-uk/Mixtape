@@ -29,8 +29,13 @@ struct ActiveDownloadStatus {
 	bool active = false;
 	std::string video_id;
 	std::string title;
-	float progress = 0.0f; // 0.0 .. 1.0
-	int queued_count = 0;  // remaining items including current
+	float progress = 0.0f;       // 0.0 .. 1.0 (current track)
+	float batch_progress = 0.0f; // 0.0 .. 1.0 (overall playlist/batch)
+	int queued_count = 0;        // remaining items including current
+	int batch_completed = 0;     // finished items in current batch
+	int batch_total = 0;         // total items in current batch
+	int eta_seconds = -1;        // -1 = estimating, >= 0 = estimated seconds left for queue
+	u64 bytes_per_sec = 0;       // smoothed end-to-end throughput (B/s)
 	std::string last_error;
 };
 
@@ -59,7 +64,8 @@ bool build_offline_collection(const std::string &collection_id, MusicCollection 
 u64 get_total_bytes();
 int get_track_count();
 ActiveDownloadStatus get_active_status();
-// Incremented on every state/progress/list change so UI scenes can refresh reactively
+// Incremented ONLY on library / active-state structural changes (NOT on every chunk progress tick)
+// so UI scenes do not tear down and rebuild lists while chunks download.
 int get_version();
 
 // Deletion
@@ -69,6 +75,7 @@ void delete_all();
 
 // Utility
 std::string format_bytes(u64 bytes);
+std::string format_eta(int seconds);
 
 // Prefix for opening offline saved collections in MusicBrowse
 #define MUSIC_OFFLINE_PREFIX "offline:"

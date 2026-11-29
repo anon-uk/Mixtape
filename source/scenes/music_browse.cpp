@@ -2,6 +2,7 @@
 #include <vector>
 #include <string>
 #include <map>
+#include <memory>
 
 #include "scenes/music_browse.hpp"
 #include "scenes/video_player.hpp"
@@ -37,10 +38,11 @@ int header_art_handle = -1;
 int clicked_track = -1;
 int long_held_track = -1;
 int clicked_release = -1;
-int pressed_button = -1; // 0 : play, 1 : shuffle, 2 : all songs, 3 : download all, 4 : sync with YT
+int pressed_button = -1; // 0 : play, 1 : shuffle, 2 : all songs, 3 : download all, 4 : sync with YT, 5 : cancel dl
 
 int CONTENT_Y_HIGH = 240;
 ScrollView *main_view = NULL;
+CustomView *download_banner_view = NULL;
 VerticalListView *track_list_view = NULL;
 VerticalListView *release_list_view = NULL;
 View *bottom_view = NULL;
@@ -89,6 +91,7 @@ void MusicBrowse_exit(void) {
 		header_art_handle = -1;
 	}
 	main_view->recursive_delete_subviews();
+	download_banner_view = NULL;
 	delete main_view;
 	main_view = NULL;
 	delete toast_view;
@@ -110,6 +113,7 @@ static void show_loading_wo_lock() {
 		header_art_handle = -1;
 	}
 	main_view->recursive_delete_subviews();
+	download_banner_view = NULL;
 	track_list_view = release_list_view = NULL;
 	bottom_view = NULL;
 	main_view->set_views({(new TextView(0, 0, 320, 40))
@@ -248,6 +252,7 @@ static View *make_bottom_view() {
 // rebuilds every view from `collection`; should be called while `resource_lock` is locked
 static void build_views_wo_lock() {
 	main_view->recursive_delete_subviews();
+	download_banner_view = NULL;
 	if (header_art_handle != -1) {
 		thumbnail_cancel_request(header_art_handle);
 		header_art_handle = -1;
@@ -330,6 +335,68 @@ static void build_views_wo_lock() {
 		        ->set_views({new EmptyView(0, 0, 8, BUTTON_HEIGHT),
 		                     make_button([]() { return "↻ " + LOCALIZED(SYNC); }, 120, 4, PillStyle::TERTIARY)}));
 		views.push_back(new EmptyView(0, 0, 320, SMALL_MARGIN * 2));
+	}
+
+	// Live playlist download progress + ETA banner (collapses to 0px when idle; updates in-place with zero view rebuilds)
+	{
+		struct DlBannerCache {
+			std::string last_raw_title;
+			std::string truncated_title;
+		};
+		auto cache = std::make_shared<DlBannerCache>();
+		auto init_st = Downloads::get_active_status();
+		bool init_active = init_st.active || init_st.queued_count > 0;
+		download_banner_view =
+		    (new CustomView(0, 0, 320, init_active ? 60.0f : 0.0f))
+		        ->set_draw([cache](const CustomView &v) {
+			        auto st = Downloads::get_active_status();
+			        if (!st.active && st.queued_count <= 0) {
+				        return;
+			        }
+			        const auto &t = Theme::current();
+			        Draw_rounded_rect(6, (float)v.y0, 308, 56, 12.0f, t.tertiary_container);
+			        float bar_prog = (st.batch_total > 1) ? st.batch_progress : st.progress;
+			        int pct = (int)(st.progress * 100.0f);
+			        std::string hdr = LOCALIZED(DOWNLOADING) + " (" + std::to_string(pct) + "%)";
+			        if (st.batch_total > 1) {
+				        int cur_idx = std::min(st.batch_total, st.batch_completed + (st.active ? 1 : 0));
+				        hdr += " • " + std::to_string(cur_idx) + "/" + std::to_string(st.batch_total);
+			        } else if (st.queued_count > 1) {
+				        hdr += " • +" + std::to_string(st.queued_count - 1);
+			        }
+			        std::string raw_title = st.title.empty() ? LOCALIZED(QUEUED) : st.title;
+			        if (raw_title != cache->last_raw_title) {
+				        cache->last_raw_title = raw_title;
+				        auto lines = truncate_str(raw_title, 220, 1, 0.46, 0.46);
+				        cache->truncated_title = lines.empty() ? raw_title : lines[0];
+			        }
+			        std::string eta_str;
+			        if (st.eta_seconds >= 0) {
+				        eta_str = Downloads::format_eta(st.eta_seconds) + " " + LOCALIZED(ETA_LEFT);
+				        if (st.bytes_per_sec >= 1024) {
+					        eta_str += " • " + Downloads::format_bytes(st.bytes_per_sec) + "/s";
+				        }
+			        } else {
+				        eta_str = LOCALIZED(ESTIMATING_ETA);
+			        }
+			        Draw(hdr, 14, (float)v.y0 + 4, 0.42f, 0.42f, t.on_tertiary_container);
+			        Draw(cache->truncated_title, 14, (float)v.y0 + 17, 0.45f, 0.45f, t.on_tertiary_container);
+			        Draw(eta_str, 14, (float)v.y0 + 31, 0.40f, 0.40f, t.on_tertiary_container);
+			        Draw_pill(14, (float)v.y0 + 45, 220, 5, t.surface_container_highest);
+			        float fw = std::max(5.0f, 220.0f * bar_prog);
+			        Draw_pill(14, (float)v.y0 + 45, std::min(220.0f, fw), 5, t.tertiary);
+			        Draw_pill(242, (float)v.y0 + 17, 64, 22, t.error_container);
+			        Draw_x_centered(LOCALIZED(CANCEL), 242, 306, (float)v.y0 + 21, 0.42f, 0.42f,
+			                        t.on_error_container);
+		        })
+		        ->set_update([](CustomView &v, Hid_info key) {
+			        if (v.is_visible && key.p_touch && key.touch_x >= 240 && key.touch_x <= 308 &&
+			            key.touch_y >= v.y0 + 12 && key.touch_y <= v.y0 + 44) {
+				        pressed_button = 5;
+			        }
+		        });
+		download_banner_view->set_is_visible(init_active)->set_is_touchable(init_active);
+		views.push_back(download_banner_view);
 	}
 
 	bool is_artist = collection.kind == MusicCollection::Kind::ARTIST;
@@ -468,6 +535,7 @@ static void download_full_collection(void *) {
 		if (result.tracks.size() <= prev_count) {
 			break;
 		}
+		usleep(10000);
 	}
 	remove_cpu_limit(ADDITIONAL_CPU_LIMIT);
 
@@ -525,6 +593,7 @@ static void sync_offline_collection(void *) {
 		if (fresh.tracks.size() <= prev_count) {
 			break;
 		}
+		usleep(10000);
 	}
 	remove_cpu_limit(ADDITIONAL_CPU_LIMIT);
 
@@ -660,6 +729,10 @@ static void process_actions_wo_lock() {
 			show_toast(LOCALIZED(SYNCING));
 			queue_async_task(sync_offline_collection, NULL);
 		}
+	} else if (pressed_button == 5) {
+		pressed_button = -1;
+		Downloads::cancel_pending();
+		show_toast(LOCALIZED(DOWNLOAD_CANCELLED));
 	}
 	if (clicked_release != -1) {
 		int index = clicked_release;
@@ -683,6 +756,7 @@ void MusicBrowse_draw(void) {
 		int cur_dl_ver = Downloads::get_version();
 		if (cur_dl_ver != dl_view_version) {
 			resource_lock.lock();
+			double prev_scroll = main_view->get_offset();
 			dl_view_version = cur_dl_ver;
 			MusicCollection offline_col;
 			if (Downloads::build_offline_collection(cur_browse_id.substr(offline_prefix.size()), offline_col)) {
@@ -692,9 +766,26 @@ void MusicBrowse_draw(void) {
 				collection.error = LOCALIZED(NO_DOWNLOADS);
 			}
 			build_views_wo_lock();
+			main_view->set_offset(prev_scroll);
 			var_need_refresh = true;
 			resource_lock.unlock();
 		}
+	}
+
+	// Keep the live download progress + ETA banner height in sync without rebuilding views
+	{
+		auto st = Downloads::get_active_status();
+		bool show_dl_banner = st.active || st.queued_count > 0;
+		resource_lock.lock();
+		if (download_banner_view) {
+			float want_h = show_dl_banner ? 60.0f : 0.0f;
+			if (download_banner_view->is_visible != show_dl_banner || download_banner_view->get_height() != want_h) {
+				download_banner_view->set_height(want_h);
+				download_banner_view->set_is_visible(show_dl_banner)->set_is_touchable(show_dl_banner);
+				var_need_refresh = true;
+			}
+		}
+		resource_lock.unlock();
 	}
 
 	bool video_playing_bar_show = video_is_playing();

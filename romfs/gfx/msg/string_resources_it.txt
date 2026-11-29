@@ -171,3 +171,5 @@
 <INFO_TRACK_FADE>Sfuma dolcemente inizio e fine
 di ogni brano durante la
 riproduzione di playlist.</INFO_TRACK_FADE>
+<ETA_LEFT>rimasti</ETA_LEFT>
+<ESTIMATING_ETA>Calcolo...</ESTIMATING_ETA>

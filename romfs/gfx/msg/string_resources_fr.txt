@@ -1,4 +1,4 @@
-﻿<ON>On</ON>
+<ON>On</ON>
 <OFF>Off</OFF>
 <ENABLED>Activé</ENABLED>
 <DISABLED>Désactivé</DISABLED>
@@ -175,3 +175,5 @@
 <INFO_TRACK_FADE>Applique un fondu doux au début
 et à la fin des titres pendant la
 lecture de playlists.</INFO_TRACK_FADE>
+<ETA_LEFT>restant</ETA_LEFT>
+<ESTIMATING_ETA>Estimation...</ESTIMATING_ETA>

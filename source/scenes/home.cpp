@@ -1,6 +1,7 @@
 #include "headers.hpp"
 #include <vector>
 #include <string>
+#include <memory>
 
 #include "scenes/home.hpp"
 #include "scenes/search.hpp"
@@ -242,6 +243,7 @@ static void update_downloads_views_wo_lock() {
 	dl_collections = Downloads::get_collections();
 	auto active = Downloads::get_active_status();
 
+	double prev_scroll = downloads_tab_view->get_offset();
 	downloads_tab_view->recursive_delete_subviews();
 	downloads_list_view = NULL;
 	downloads_col_list_view = NULL;
@@ -249,37 +251,61 @@ static void update_downloads_views_wo_lock() {
 	std::vector<View *> views;
 	views.push_back(new EmptyView(0, 0, 320, 4));
 
-	// Active download card (live progress + Cancel button)
+	// Active download card (live progress + playlist ETA + Cancel button; updates in-place without rebuilding views)
 	if (active.active || active.queued_count > 0) {
-		auto title_lines = truncate_str(active.title.empty() ? LOCALIZED(QUEUED) : active.title, 210, 1, 0.48, 0.48);
-		std::string title_line = title_lines.empty() ? LOCALIZED(QUEUED) : title_lines[0];
-		float prog = active.progress;
-		int qcnt = active.queued_count;
-		CustomView *banner = (new CustomView(0, 0, 320, 48))
-		                         ->set_draw([title_line, prog, qcnt](const CustomView &v) {
-			                         const auto &t = Theme::current();
-			                         Draw_rounded_rect(6, (float)v.y0, 308, 44, 12.0f, t.tertiary_container);
-			                         std::string hdr = LOCALIZED(DOWNLOADING) + " (" + std::to_string((int)(prog * 100)) +
-			                                           "%)";
-			                         if (qcnt > 1) {
-				                         hdr += " • +" + std::to_string(qcnt - 1);
-			                         }
-			                         Draw(hdr, 14, (float)v.y0 + 4, 0.44f, 0.44f, t.on_tertiary_container);
-			                         Draw(title_line, 14, (float)v.y0 + 18, 0.45f, 0.45f, t.on_tertiary_container);
-			                         Draw_pill(14, (float)v.y0 + 34, 218, 5, t.surface_container_highest);
-			                         float fw = std::max(5.0f, 218.0f * prog);
-			                         Draw_pill(14, (float)v.y0 + 34, std::min(218.0f, fw), 5, t.tertiary);
-			                         // Cancel pill on the right
-			                         Draw_pill(242, (float)v.y0 + 11, 64, 22, t.error_container);
-			                         Draw_x_centered(LOCALIZED(CANCEL), 242, 306, (float)v.y0 + 15, 0.42f, 0.42f,
-			                                         t.on_error_container);
-		                         })
-		                         ->set_update([](CustomView &v, Hid_info key) {
-			                         if (key.p_touch && key.touch_x >= 240 && key.touch_x <= 308 &&
-			                             key.touch_y >= v.y0 + 8 && key.touch_y <= v.y0 + 36) {
-				                         dl_action_button = 2;
-			                         }
-		                         });
+		struct BannerCache {
+			std::string last_raw_title;
+			std::string truncated_title;
+		};
+		auto cache = std::make_shared<BannerCache>();
+		CustomView *banner =
+		    (new CustomView(0, 0, 320, 60))
+		        ->set_draw([cache](const CustomView &v) {
+			        const auto &t = Theme::current();
+			        auto st = Downloads::get_active_status();
+			        Draw_rounded_rect(6, (float)v.y0, 308, 56, 12.0f, t.tertiary_container);
+			        float bar_prog = (st.batch_total > 1) ? st.batch_progress : st.progress;
+			        int pct = (int)(st.progress * 100.0f);
+			        std::string hdr = LOCALIZED(DOWNLOADING) + " (" + std::to_string(pct) + "%)";
+			        if (st.batch_total > 1) {
+				        int cur_idx = std::min(st.batch_total, st.batch_completed + (st.active ? 1 : 0));
+				        hdr += " • " + std::to_string(cur_idx) + "/" + std::to_string(st.batch_total);
+			        } else if (st.queued_count > 1) {
+				        hdr += " • +" + std::to_string(st.queued_count - 1);
+			        }
+			        std::string raw_title = st.title.empty() ? LOCALIZED(QUEUED) : st.title;
+			        if (raw_title != cache->last_raw_title) {
+				        cache->last_raw_title = raw_title;
+				        auto lines = truncate_str(raw_title, 220, 1, 0.46, 0.46);
+				        cache->truncated_title = lines.empty() ? raw_title : lines[0];
+			        }
+			        std::string eta_str;
+			        if (st.eta_seconds >= 0) {
+				        eta_str = Downloads::format_eta(st.eta_seconds) + " " + LOCALIZED(ETA_LEFT);
+				        if (st.bytes_per_sec >= 1024) {
+					        eta_str += " • " + Downloads::format_bytes(st.bytes_per_sec) + "/s";
+				        }
+			        } else {
+				        eta_str = LOCALIZED(ESTIMATING_ETA);
+			        }
+
+			        Draw(hdr, 14, (float)v.y0 + 4, 0.42f, 0.42f, t.on_tertiary_container);
+			        Draw(cache->truncated_title, 14, (float)v.y0 + 17, 0.45f, 0.45f, t.on_tertiary_container);
+			        Draw(eta_str, 14, (float)v.y0 + 31, 0.40f, 0.40f, t.on_tertiary_container);
+			        Draw_pill(14, (float)v.y0 + 45, 220, 5, t.surface_container_highest);
+			        float fw = std::max(5.0f, 220.0f * bar_prog);
+			        Draw_pill(14, (float)v.y0 + 45, std::min(220.0f, fw), 5, t.tertiary);
+			        // Cancel pill on the right
+			        Draw_pill(242, (float)v.y0 + 17, 64, 22, t.error_container);
+			        Draw_x_centered(LOCALIZED(CANCEL), 242, 306, (float)v.y0 + 21, 0.42f, 0.42f,
+			                        t.on_error_container);
+		        })
+		        ->set_update([](CustomView &v, Hid_info key) {
+			        if (key.p_touch && key.touch_x >= 240 && key.touch_x <= 308 &&
+			            key.touch_y >= v.y0 + 12 && key.touch_y <= v.y0 + 44) {
+				        dl_action_button = 2;
+			        }
+		        });
 		views.push_back(banner);
 	}
 
@@ -385,6 +411,7 @@ static void update_downloads_views_wo_lock() {
 	}
 	views.push_back(new EmptyView(0, 0, 320, 8));
 	downloads_tab_view->set_views(views);
+	downloads_tab_view->set_offset(prev_scroll);
 	var_need_refresh = true;
 }
 
@@ -602,7 +629,9 @@ void Home_draw(void) {
 	CONTENT_Y_HIGH = video_playing_bar_show ? 240 - VIDEO_PLAYING_BAR_HEIGHT : 240;
 
 	resource_lock.lock();
-	update_downloads_views_wo_lock();
+	if (main_tab_view && main_tab_view->selected_tab == HOME_TAB_DOWNLOADS) {
+		update_downloads_views_wo_lock();
+	}
 	resource_lock.unlock();
 
 	if (var_need_refresh || !var_eco_mode) {

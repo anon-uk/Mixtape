@@ -1,4 +1,4 @@
-﻿<ON>On</ON>
+<ON>On</ON>
 <OFF>Off</OFF>
 <ENABLED>Enabled</ENABLED>
 <DISABLED>Disabled</DISABLED>
@@ -171,3 +171,5 @@
 <INFO_TRACK_FADE>Smoothly fades songs in at the
 start and out at the end during
 playlist and queue playback.</INFO_TRACK_FADE>
+<ETA_LEFT>left</ETA_LEFT>
+<ESTIMATING_ETA>Estimating...</ESTIMATING_ETA>

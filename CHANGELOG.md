@@ -1,5 +1,16 @@
 # Changelog
 
+## v1.0.5
+
+- **Eliminated system slowdown while downloading playlists**:
+  - Decoupled live chunk progress updates from structural library version bumps so downloading no longer tears down and rebuilds UI lists or cancels/re-requests thumbnails multiple times per second
+  - Offloaded the background download worker off Core 0 (UI/GPU) onto Core 3 on New 3DS / New 2DS XL (Core 2 fallback, Core 1 low-priority on Old 3DS/2DS) with 64 KB buffered SD writes and gentle inter-chunk yields
+  - Moved `index.json` SD writes outside `Downloads::lock` and cached local cover-art presence in memory to eliminate synchronous SD-card `stat()` stalls on the UI thread
+  - Made Home Downloads tab and Now Playing Up Next queue rebuilds lazy (only when those tabs are open) and preserved scroll position on download updates
+- **Playlist download ETA & live progress banner**:
+  - Added a smoothed, self-calibrating playlist/batch ETA estimator (accounting for track durations, real throughput, and per-track stream resolution overhead) showing remaining time, live speed, and track progress (`3/21`)
+  - Displayed the live progress & ETA banner both in **Home → Downloads** and directly on the **Playlist / Album browse** screen
+
 ## v1.0.4
 
 - **Improved Now Playing layout & scrubber**: moved the interactive Material 3 Expressive wavy scrubber directly underneath the Prev / Play-Pause / Next buttons with live timestamps and a generous touch grab area, removed the redundant cramped bottom mini bar on the Now Playing screen, and gave the bottom navigation bar + floating menu FAB clean spacing

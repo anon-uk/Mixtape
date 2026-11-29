@@ -566,10 +566,17 @@ CustomView *make_title_view() {
 
 // rebuilds the queue list if the queue changed; UI thread only
 void update_queue_views() {
-	int version = MusicQueue::get_version() + Downloads::get_version() * 10000;
+	if (!main_view || main_view->selected_tab != TAB_QUEUE) {
+		return;
+	}
+	int q_ver = MusicQueue::get_version();
+	int version = q_ver + Downloads::get_version() * 10000;
 	if (version == queue_view_version) {
 		return;
 	}
+	static int last_q_ver = -1;
+	bool queue_changed = (q_ver != last_q_ver);
+	last_q_ver = q_ver;
 	queue_view_version = version;
 	auto tracks = MusicQueue::get_play_order();
 	int current = MusicQueue::get_current_position();
@@ -609,8 +616,8 @@ void update_queue_views() {
 	queue_header_view->set_text(tracks.empty() ? LOCALIZED(QUEUE_EMPTY)
 	                                           : std::to_string(tracks.size()) + " " + LOCALIZED(SONGS_LOWER) + " • " +
 	                                                 LOCALIZED(QUEUE_HOLD_TO_REMOVE));
-	// keep the current track in view
-	if (current >= 0) {
+	// keep the current track in view when the queue itself changed (preserve scroll on background download updates)
+	if (queue_changed && current >= 0) {
 		double target = current * (QUEUE_ITEM_HEIGHT + SMALL_MARGIN) - (CONTENT_Y_HIGH / 2);
 		queue_tab_view->set_offset(std::max(0.0, target));
 	}

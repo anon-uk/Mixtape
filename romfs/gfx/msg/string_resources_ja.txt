@@ -171,3 +171,5 @@
 <INFO_TRACK_FADE>プレイリストやキュー再生時に
 曲の開始と終了を滑らかに
 フェードします。</INFO_TRACK_FADE>
+<ETA_LEFT>残り</ETA_LEFT>
+<ESTIMATING_ETA>計算中...</ESTIMATING_ETA>

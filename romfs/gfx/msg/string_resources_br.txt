@@ -171,3 +171,5 @@
 <INFO_TRACK_FADE>Suaviza o início e o fim de cada
 música ao reproduzir playlists
 e filas.</INFO_TRACK_FADE>
+<ETA_LEFT>restantes</ETA_LEFT>
+<ESTIMATING_ETA>Calculando...</ESTIMATING_ETA>
