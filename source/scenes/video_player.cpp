@@ -87,21 +87,12 @@ float wave_amp_scale = 0.0f;
 u64 last_wave_ms = 0;
 float play_fab_radius = 26.0f;
 
-// Real-time circular audio visualizer (128-pt radix-2 FFT, beat-synced via timestamped ring buffer)
+// Real-time circular audio visualizer (128-pt radix-2 FFT directly on live hardware-playing NDSP PCM)
 constexpr int VIZ_FFT_N = 128;
 constexpr int VIZ_BANDS = 18;
-constexpr int VIZ_RING_SIZE = 96;
-struct VizFrame {
-	double pos = -1.0;
-	float bands[VIZ_BANDS] = {};
-	float bass = 0.0f;
-};
-Mutex viz_lock;
-VizFrame viz_ring[VIZ_RING_SIZE];
-int viz_ring_write = 0;
 float viz_smooth[VIZ_BANDS] = {};
 float viz_bass_smooth = 0.0f;
-float viz_agc_peak = 0.35f;
+float viz_agc_peak = 0.30f;
 float viz_max_level = 0.0f;
 
 static bool viz_luts_ready = false;
@@ -140,92 +131,62 @@ static void viz_init_luts() {
 	viz_luts_ready = true;
 }
 
-static void viz_reset() {
-	viz_lock.lock();
-	for (int i = 0; i < VIZ_RING_SIZE; i++) {
-		viz_ring[i].pos = -1.0;
-	}
-	viz_ring_write = 0;
-	viz_lock.unlock();
-}
-
-static void viz_push_pcm(const int16_t *pcm, int total_frames, int ch, int sample_rate, double pos) {
-	if (!var_circle_visualizer || !pcm || total_frames <= 0 || ch <= 0 || sample_rate <= 0) {
-		return;
+static bool viz_analyze_live_pcm(float out_bands[VIZ_BANDS], float &out_bass) {
+	int step = (vid_sample_rate >= 36000) ? 2 : 1;
+	float mono[VIZ_FFT_N];
+	if (!Util_speaker_get_live_pcm(0, mono, VIZ_FFT_N, step)) {
+		return false;
 	}
 	viz_init_luts();
-	int step = (sample_rate >= 36000) ? 2 : 1;
-	int needed = VIZ_FFT_N * step;
-	int slices = (total_frames >= needed * 2) ? 2 : 1;
 
 	float re[VIZ_FFT_N];
 	float im[VIZ_FFT_N];
-
-	for (int s = 0; s < slices; s++) {
-		int start_frame = (slices == 2) ? (s * (total_frames / 2)) : 0;
-		for (int i = 0; i < VIZ_FFT_N; i++) {
-			int fi = start_frame + i * step;
-			float sample = 0.0f;
-			if (fi < total_frames) {
-				int base = fi * ch;
-				if (ch == 1) {
-					sample = (float)pcm[base] * (1.0f / 32768.0f);
-				} else {
-					sample = ((float)pcm[base] + (float)pcm[base + 1]) * (0.5f / 32768.0f);
-				}
-			}
-			int rev = viz_bitrev[i];
-			re[rev] = sample * viz_hann[i];
-			im[rev] = 0.0f;
-		}
-		// In-place radix-2 Cooley-Tukey FFT (7 stages for N=128)
-		for (int len = 2; len <= VIZ_FFT_N; len <<= 1) {
-			int half = len >> 1;
-			int tw_step = VIZ_FFT_N / len;
-			for (int i = 0; i < VIZ_FFT_N; i += len) {
-				int tw = 0;
-				for (int j = 0; j < half; j++) {
-					float wr = viz_tw_cos[tw];
-					float wi = viz_tw_sin[tw];
-					tw += tw_step;
-					int u = i + j;
-					int v = u + half;
-					float tr = wr * re[v] - wi * im[v];
-					float ti = wr * im[v] + wi * re[v];
-					re[v] = re[u] - tr;
-					im[v] = im[u] - ti;
-					re[u] += tr;
-					im[u] += ti;
-				}
-			}
-		}
-
-		VizFrame vf;
-		vf.pos = pos + (double)start_frame / (double)sample_rate;
-		float bass_acc = 0.0f;
-		for (int b = 0; b < VIZ_BANDS; b++) {
-			float sum_sq = 0.0f;
-			int cnt = 0;
-			for (int k = viz_band_lo[b]; k < viz_band_hi[b]; k++) {
-				sum_sq += re[k] * re[k] + im[k] * im[k];
-				cnt++;
-			}
-			float rms = (cnt > 0) ? std::sqrt(sum_sq / (float)cnt) / (float)(VIZ_FFT_N * 0.25f) : 0.0f;
-			// Gentle treble tilt so vocals and hi-hats pop alongside deep bass
-			float tilted = rms * (1.0f + 0.07f * (float)b);
-			float compressed = std::log1pf(tilted * 8.0f);
-			vf.bands[b] = compressed;
-			if (b < 3) {
-				bass_acc += compressed;
-			}
-		}
-		vf.bass = bass_acc / 3.0f;
-
-		viz_lock.lock();
-		viz_ring[viz_ring_write] = vf;
-		viz_ring_write = (viz_ring_write + 1) % VIZ_RING_SIZE;
-		viz_lock.unlock();
+	for (int i = 0; i < VIZ_FFT_N; i++) {
+		int rev = viz_bitrev[i];
+		re[rev] = mono[i] * viz_hann[i];
+		im[rev] = 0.0f;
 	}
+	// In-place radix-2 Cooley-Tukey FFT (7 stages for N=128)
+	for (int len = 2; len <= VIZ_FFT_N; len <<= 1) {
+		int half = len >> 1;
+		int tw_step = VIZ_FFT_N / len;
+		for (int i = 0; i < VIZ_FFT_N; i += len) {
+			int tw = 0;
+			for (int j = 0; j < half; j++) {
+				float wr = viz_tw_cos[tw];
+				float wi = viz_tw_sin[tw];
+				tw += tw_step;
+				int u = i + j;
+				int v = u + half;
+				float tr = wr * re[v] - wi * im[v];
+				float ti = wr * im[v] + wi * re[v];
+				re[v] = re[u] - tr;
+				im[v] = im[u] - ti;
+				re[u] += tr;
+				im[u] += ti;
+			}
+		}
+	}
+
+	float bass_acc = 0.0f;
+	for (int b = 0; b < VIZ_BANDS; b++) {
+		float sum_sq = 0.0f;
+		int cnt = 0;
+		for (int k = viz_band_lo[b]; k < viz_band_hi[b]; k++) {
+			sum_sq += re[k] * re[k] + im[k] * im[k];
+			cnt++;
+		}
+		float rms = (cnt > 0) ? std::sqrt(sum_sq / (float)cnt) / (float)(VIZ_FFT_N * 0.25f) : 0.0f;
+		// Gentle treble tilt so vocals and hi-hats pop alongside deep bass
+		float tilted = rms * (1.0f + 0.07f * (float)b);
+		float compressed = std::log1pf(tilted * 9.0f);
+		out_bands[b] = compressed;
+		if (b < 3) {
+			bass_acc += compressed;
+		}
+	}
+	out_bass = bass_acc / 3.0f;
+	return true;
 }
 
 // short messages (SponsorBlock skips, skipped tracks...) shown above the playing bar; set from any thread
@@ -1872,39 +1833,25 @@ static void draw_now_playing_top() {
 		float target_bands[VIZ_BANDS] = {};
 		float target_bass = 0.0f;
 		if (is_actively_playing) {
-			double cur_p = vid_current_pos;
-			VizFrame best;
-			double best_diff = 0.65;
-			bool found = false;
-			viz_lock.lock();
-			for (int i = 0; i < VIZ_RING_SIZE; i++) {
-				if (viz_ring[i].pos >= 0.0) {
-					double d = std::fabs(viz_ring[i].pos - cur_p);
-					if (d < best_diff) {
-						best_diff = d;
-						best = viz_ring[i];
-						found = true;
-					}
-				}
-			}
-			viz_lock.unlock();
-			if (found) {
+			float raw_bands[VIZ_BANDS];
+			float raw_bass = 0.0f;
+			if (viz_analyze_live_pcm(raw_bands, raw_bass)) {
 				float frame_peak = 0.01f;
 				for (int b = 0; b < VIZ_BANDS; b++) {
-					if (best.bands[b] > frame_peak) {
-						frame_peak = best.bands[b];
+					if (raw_bands[b] > frame_peak) {
+						frame_peak = raw_bands[b];
 					}
 				}
 				if (frame_peak > viz_agc_peak) {
 					viz_agc_peak += (frame_peak - viz_agc_peak) * std::min(1.0f, dt * 8.0f);
 				} else {
-					viz_agc_peak = std::max(0.22f, viz_agc_peak * (1.0f - dt * 0.35f));
+					viz_agc_peak = std::max(0.18f, viz_agc_peak * (1.0f - dt * 0.35f));
 				}
-				float inv_peak = 1.0f / std::max(0.22f, viz_agc_peak);
+				float inv_peak = 1.0f / std::max(0.18f, viz_agc_peak);
 				for (int b = 0; b < VIZ_BANDS; b++) {
-					target_bands[b] = std::min(1.0f, std::max(0.0f, best.bands[b] * inv_peak));
+					target_bands[b] = std::min(1.0f, std::max(0.0f, raw_bands[b] * inv_peak));
 				}
-				target_bass = std::min(1.0f, std::max(0.0f, best.bass * inv_peak));
+				target_bass = std::min(1.0f, std::max(0.0f, raw_bass * inv_peak));
 			}
 		}
 
@@ -2131,7 +2078,6 @@ static void decode_thread(void *arg) {
 			eof_reached = false;
 			vid_pausing = false;
 			vid_play_request = true;
-			viz_reset();
 
 			network_waiting_status = "Reading Stream";
 			small_resource_lock.lock();
@@ -2187,7 +2133,6 @@ static void decode_thread(void *arg) {
 				if (vid_seek_request && !vid_change_video_request) {
 					network_waiting_status = "Seeking";
 					Util_speaker_clear_buffer(0);
-					viz_reset();
 					network_decoder_critical_lock.lock();
 					vid_current_pos = vid_seek_pos;
 					while (vid_seek_request && !vid_change_video_request && vid_play_request) {
@@ -2312,9 +2257,6 @@ static void decode_thread(void *arg) {
 									}
 								}
 							}
-						}
-						if (var_circle_visualizer && audio && audio_size >= 2 && ch > 0 && vid_sample_rate > 0) {
-							viz_push_pcm(reinterpret_cast<const int16_t *>(audio), audio_size / 2, ch, vid_sample_rate, pos);
 						}
 						while (true) {
 							result = Util_speaker_add_buffer(0, ch, audio, audio_size, pos);

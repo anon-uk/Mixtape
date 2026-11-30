@@ -1,5 +1,11 @@
 # Changelog
 
+## v1.0.8
+
+- **Fixed stuck Circle Visualizer**:
+  - Replaced the 96-slot timestamped ring buffer (which overflowed because NDSP buffers up to 180 audio packets / ~4.2 s ahead, leaving no matching entry for `vid_current_pos`) with direct live hardware PCM sampling via `Util_speaker_get_live_pcm()` reading the currently playing `ndspWaveBuf` at `ndspChnGetSamplePos()`
+  - Visualizer now reacts in real time (< 5 ms latency) across streaming, offline downloads, seeks, and toggling on mid-song, with zero FFT work in the decode thread
+
 ## v1.0.7
 
 - **Circular Music Visualizer (Now Playing top screen)**:

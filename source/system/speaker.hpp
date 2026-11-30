@@ -19,4 +19,8 @@ bool Util_speaker_is_playing(int play_ch);
 
 bool Util_speaker_is_buffer_empty(int play_ch);
 
+// Copies `count` mono float samples (-1..1, strided by `step`) from the hardware-playing NDSP wave buffer
+// at the current live DSP sample position. Thread-safe; returns false if paused or not playing.
+bool Util_speaker_get_live_pcm(int play_ch, float *out_mono, int count, int step);
+
 void Util_speaker_exit(int play_ch);
